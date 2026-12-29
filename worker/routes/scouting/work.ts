@@ -370,11 +370,11 @@ app.get('/dashboard', async (c) => {
       .prepare(
         `WITH people AS (SELECT DISTINCT p.contact_id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE t.archived_at IS NULL AND ${own ? mineSql(access) : '1'}),
            came AS (SELECT a.contact_id, COUNT(*) AS n FROM event_participation a JOIN people ON people.contact_id = a.contact_id WHERE a.attendance = 'attended' GROUP BY a.contact_id)
-         SELECT (SELECT COALESCE(SUM(n), 0) FROM came) AS attendance, (SELECT COUNT(*) FROM came WHERE n > 1) AS returning,
+         SELECT (SELECT COALESCE(SUM(n), 0) FROM came) AS attendance, (SELECT COUNT(*) FROM came WHERE n > 1) AS returned,
            (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status NOT IN ('connected', 'closed') AND ${own ? mineSql(access) : '1'}) AS openOpportunities,
            (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status = 'connected' AND ${own ? mineSql(access) : '1'}) AS connections`,
       )
-      .first<Dashboard['outcomes']>(),
+      .first<Omit<Dashboard['outcomes'], 'returning'> & { returned: number }>(),
     own
       ? null
       : db
@@ -391,7 +391,7 @@ app.get('/dashboard', async (c) => {
     queue,
     objectives: objectives.filter((row) => row.owner && (!own || row.owner.email === me)),
     focus: objectives.filter((row) => !row.owner),
-    outcomes: outcome!,
+    outcomes: { attendance: outcome!.attendance, returning: outcome!.returned, openOpportunities: outcome!.openOpportunities, connections: outcome!.connections },
     pipeline,
     proposals: access.can('set_targets') ? targets.filter((row) => row.proposed !== null).map((row) => ({ scout: team.mate(row.scout_email), metric: row.metric, proposed: row.proposed!, target: row.target })) : [],
     reports,

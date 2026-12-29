@@ -112,7 +112,7 @@ WHEN NEW.status <> OLD.status AND NOT (
      (OLD.status = 'needs_discussion' AND NEW.status IN ('review_requested', 'closed'))
   OR (OLD.status = 'needs_discussion' AND NEW.status = 'arranged' AND NEW.review_required = 0)
   OR (OLD.status = 'review_requested' AND NEW.status IN ('approved', 'needs_discussion', 'closed'))
-  OR (OLD.status = 'approved' AND NEW.status IN ('arranged', 'closed'))
+  OR (OLD.status = 'approved' AND NEW.status IN ('arranged', 'needs_discussion', 'closed'))
   OR (OLD.status = 'arranged' AND NEW.status IN ('connected', 'closed'))
   OR (OLD.status = 'closed' AND NEW.status = 'needs_discussion'))
 BEGIN SELECT RAISE(ABORT, 'opportunity step not allowed'); END;
