@@ -1,11 +1,14 @@
 import { Hono } from 'hono'
 import {
+  attendanceSetting,
   checkinHookInput,
   checkinInput,
   engagementInput,
   ENGAGEMENT_STATUSES,
   identifyInput,
   importInput,
+  PREVIEW_AT_ONCE,
+  SAVE_AT_ONCE,
   walkInInput,
   type CheckinSheet,
   type EngagementStatus,
@@ -15,7 +18,8 @@ import { bostonDay, bostonToday } from '../../lib/dates.ts'
 import { randomToken, sha256 } from '../../lib/crypto.ts'
 import { ApiError, idParam, readBody } from '../../lib/http.ts'
 import { lit, mineSql, notFound, personDetailSql, personSql, requireCan, scoutingOn, type Access } from '../../lib/scouting/access.ts'
-import { Matcher, onTheDay, readExport, type Incoming, type Match } from '../../lib/scouting/attendance.ts'
+import type { Incoming } from '../../../shared/checkinFile.ts'
+import { Matcher, onTheDay, type Match } from '../../lib/scouting/attendance.ts'
 import { Commit } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
 import { ensureContact } from '../../lib/scouting/people.ts'
@@ -80,7 +84,7 @@ app.get('/engagement', async (c) => {
   const attended = rows.filter((row) => row.status === 'attended')
   const came = new Set(attended.map((row) => row.person!.id))
   const { results: returning } = came.size
-    ? await db.prepare(`SELECT contact_id FROM event_participation WHERE attendance = 'attended' AND contact_id IS NOT NULL GROUP BY contact_id HAVING COUNT(*) > 1`).all<{ contact_id: number }>()
+    ? await db.prepare(`SELECT contact_id FROM event_participation WHERE attendance = 'attended' AND contact_id IN (SELECT value FROM json_each(?)) GROUP BY contact_id HAVING COUNT(*) > 1`).bind(JSON.stringify([...came])).all<{ contact_id: number }>()
     : { results: [] }
   return c.json({
     items: (ENGAGEMENT_STATUSES as readonly string[]).includes(status) ? rows.filter((row) => row.status === status) : rows,
@@ -263,8 +267,8 @@ app.post('/events/:id/walk-ins', async (c) => {
   const event = await openSheet(ctx, idParam(c))
   const input = await readBody(c, walkInInput)
   if (event.date > bostonToday()) throw new ApiError(422, 'That event hasn’t happened yet.')
-  const matcher = await Matcher.load(ctx.db, event.id)
   const row: Incoming = { externalId: '', name: input.name, email: input.email, at: '' }
+  const matcher = await Matcher.load(ctx.db, event.id, [row])
   const match = matcher.match(row)
   const commit = await ctx.commit()
   // Someone we already know by that email is marked as themselves, not as a second person.
@@ -406,25 +410,31 @@ function landRow(db: D1Database, gate: string, eventId: number, kind: 'registrat
   ]
 }
 
-/** Rows one request saves. Every row is its own batch, so a file that stops halfway keeps what's done. */
-const SAVE_AT_ONCE = 80
+type Landed = Omit<ImportResult, 'next' | 'saved'>
 
-async function importRows(db: D1Database, by: string, event: EventRow, source: Source, rows: Incoming[], save: boolean): Promise<Omit<ImportResult, 'skipped' | 'saved'>> {
+/** Every row is its own batch, so a file that stops halfway keeps what's done, and sending it again adds only the rest. */
+async function importRows(db: D1Database, by: string, event: EventRow, source: Source, rows: readonly Incoming[], save: boolean): Promise<Landed> {
   const kind = source === 'google_form' ? 'checkin' : 'registration'
-  const { results: had } = await db.prepare('SELECT external_id FROM event_import_rows WHERE event_id = ? AND source = ?').bind(event.id, source).all<{ external_id: string }>()
+  const [{ results: had }, matcher] = await Promise.all([
+    db
+      .prepare('SELECT external_id FROM event_import_rows WHERE event_id = ? AND source = ? AND external_id IN (SELECT value FROM json_each(?))')
+      .bind(event.id, source, JSON.stringify(rows.map((row) => row.externalId)))
+      .all<{ external_id: string }>(),
+    Matcher.load(db, event.id, rows),
+  ])
   const known = new Set(had.map((entry) => entry.external_id))
-  const result: Omit<ImportResult, 'skipped' | 'saved'> = { matched: 0, walkIns: 0, unclear: 0, already: 0, remaining: 0, rows: [] }
-  const matcher = await Matcher.load(db, event.id)
+  const result: Landed = { matched: 0, walkIns: 0, unclear: 0, already: 0, rows: [] }
+  /** People these rows have just put on the event, by email. */
+  const added = new Map<string, Exclude<Match, { status: 'unclear' }>>()
   for (const row of rows) {
     if (known.has(row.externalId)) {
       result.already++
       continue
     }
-    // Saving takes a few queries a row, and one request can only make so many. The page asks again for the rest.
-    if (save && result.rows.length >= SAVE_AT_ONCE) {
-      result.remaining++
-      continue
-    }
+    known.add(row.externalId)
+    // Two answers from someone new, one after the other: the second has to find the row the first made.
+    const before = added.get(row.email)
+    if (before) await matcher.landed(db, event.id, before, row)
     const match: Match = kind === 'checkin' && !onTheDay(row.at, event.date) ? { status: 'unclear', reason: `Answered on ${bostonDay(row.at)}, not the day of the event` } : matcher.match(row)
     if (match.status === 'person') result.matched++
     else if (match.status === 'walk_in') result.walkIns++
@@ -447,8 +457,7 @@ async function importRows(db: D1Database, by: string, event: EventRow, source: S
         )
     }
     await commit.run()
-    // Two answers from someone new in one file: the second has to find the row the first made.
-    if (match.status !== 'unclear' && match.participationId === null) await matcher.landed(db, event.id, match, row)
+    if (match.status !== 'unclear' && match.participationId === null && row.email) added.set(row.email, match)
   }
   return result
 }
@@ -458,20 +467,36 @@ app.post('/events/:id/import', async (c) => {
   if (!ctx.access.checkin) throw new ApiError(403, 'Community or the Head of Scouting runs check-in.')
   const event = await openSheet(ctx, idParam(c))
   const input = await readBody(c, importInput)
-  let rows: Incoming[]
-  let skipped = 0
+  let rows: Incoming[] = input.rows
+  let next: number | null = null
   if (input.source === 'site') {
-    const { results } = await ctx.db.prepare('SELECT id, name, lower(email) AS email, created_at FROM rsvps WHERE event_id = ?').bind(event.id).all<{ id: number; name: string; email: string; created_at: string }>()
+    const most = input.preview ? PREVIEW_AT_ONCE : SAVE_AT_ONCE
+    const { results } = await ctx.db
+      .prepare('SELECT id, name, lower(email) AS email, created_at FROM rsvps WHERE event_id = ? AND id > ? ORDER BY id LIMIT ?')
+      .bind(event.id, input.after, most)
+      .all<{ id: number; name: string; email: string; created_at: string }>()
     rows = results.map((row) => ({ externalId: String(row.id), name: row.name, email: row.email, at: row.created_at }))
-  } else {
-    const parsed = readExport(input.csv, input.source)
-    if (parsed.problem) throw new ApiError(422, parsed.problem, { csv: parsed.problem })
-    rows = parsed.rows
-    skipped = parsed.skipped.length
+    if (results.length === most) next = results.at(-1)!.id
   }
-  if (rows.length > 5000) throw new ApiError(413, 'That’s more than 5,000 rows. Is it the right file?')
-  const result: ImportResult = { ...(await importRows(ctx.db, ctx.me, event, input.source, rows, !input.preview)), skipped, saved: !input.preview }
-  return c.json({ result, item: await sheet(ctx, event.id) })
+  const result: ImportResult = { ...(await importRows(ctx.db, ctx.me, event, input.source, rows, !input.preview)), next, saved: !input.preview }
+  return c.json({ result })
+})
+
+/** Remember which column is which, so the next file reads itself. */
+app.put('/attendance/columns', async (c) => {
+  const ctx = await scouting(c)
+  if (!ctx.access.checkin) throw new ApiError(403, 'Community or the Head of Scouting runs check-in.')
+  const value = JSON.stringify(await readBody(c, attendanceSetting))
+  const commit = await ctx.commit()
+  await commit
+    .first(
+      `INSERT INTO scout_settings (key, value, updated_by) VALUES ('attendance', ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, version = version + 1, updated_at = datetime('now')`,
+      [value, ctx.me],
+      { entity: 'setting', id: 0, action: 'changed', to: 'attendance' },
+    )
+    .run()
+  return c.body(null, 204)
 })
 
 export default app

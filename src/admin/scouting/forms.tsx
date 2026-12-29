@@ -1,16 +1,29 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
-import { CONVERSATION_KINDS, CONVERSATION_LABELS, ENGAGEMENT_LABELS, ENGAGEMENT_STATUSES, REQUEST_TYPE_LABELS, REQUEST_TYPES, type PersonRecord, type RecordRef } from '../../../shared/scouting'
+import { CONVERSATION_KINDS, CONVERSATION_LABELS, ENGAGEMENT_LABELS, ENGAGEMENT_STATUSES, FOUND_LABELS, REQUEST_TYPE_LABELS, REQUEST_TYPES, type FoundPerson, type PersonRecord, type RecordRef } from '../../../shared/scouting'
 import ui from '../admin.module.css'
+import type { ControlProps } from '../components/Field'
+import type { PickedPerson, PickerSource } from '../components/PersonPicker'
 import { useToast } from '../lib/toast'
 import { useApi } from '../pages/people/useApi'
-import { mateOptions, personField, text, useMates } from './helpers'
+import { mateOptions, text, useMates } from './helpers'
 import { send, todayIn, useMe, useScouting } from './lib'
-import { Form, Tabs, type FormField, type Values } from './parts'
+import { Chooser, Form, Tabs, type FormField, type Values } from './parts'
 
 // The forms more than one page opens.
 
-export function AddRecord({ onClose }: { onClose: () => void }) {
+/** Everyone Proto knows, not only People: leads and anyone who has signed up for something. */
+const KNOWN: PickerSource = {
+  path: (query) => `/admin/scouting/find?q=${encodeURIComponent(query)}`,
+  read: (data) =>
+    (data as { items: FoundPerson[] }).items.map((item) => ({
+      key: item.key,
+      name: item.name,
+      detail: [item.tracks.length ? `Already in Scouting (${item.tracks.join(' and ')})` : item.from.map((from) => FOUND_LABELS[from] ?? 'Contact').join(', '), item.email, item.unsubscribed && 'unsubscribed from list email'].filter(Boolean).join(' · '),
+    })),
+}
+
+export function AddRecord({ person: sent, onClose }: { person: PickedPerson | null; onClose: () => void }) {
   const { me } = useMe()
   const mates = useMates()
   const navigate = useNavigate()
@@ -22,7 +35,7 @@ export function AddRecord({ onClose }: { onClose: () => void }) {
   const person = type === 'person'
   const fields: FormField[] = [
     { key: 'type', label: 'Record type', render: () => <Tabs label="Record type" value={type} onChange={setType} options={[['person', 'Person'], ['organization', 'Campus organization'], ['collaboration', 'Collaboration']]} /> },
-    ...(person ? [personField('personKey', 'Already in People?', 'Search first. Leave empty for someone new.')] : []),
+    ...(person ? [{ key: 'personKey', label: 'Already known to Proto?', hint: 'Search members, contacts, leads and sign-ups first. Leave empty for someone new.', render: (control: ControlProps, _value: Values[string], set: (value: Values[string]) => void) => <Chooser control={control} source={KNOWN} initial={sent} onPick={(picked) => set(picked?.key ?? '')} /> }] : []),
     ...(type === 'organization' ? [{ key: 'orgId', label: 'Organization', options: [['', 'Someone new'], ...orgs.map((org) => [String(org.id), org.name] as const)] as const }] : []),
     { key: person ? 'name' : 'title', label: person ? 'Name' : 'Name or title', when: (values) => !values.personKey && !values.orgId },
     { key: 'project', label: 'Project or focus', placeholder: 'What are they working on?' },
@@ -44,7 +57,7 @@ export function AddRecord({ onClose }: { onClose: () => void }) {
       title="Add record"
       submit="Add"
       fields={fields}
-      initial={{ ownerEmail: me.email }}
+      initial={{ ownerEmail: me.email, personKey: sent?.key ?? '' }}
       onClose={onClose}
       onSave={async (values, key) => {
         const { type: _type, track, personKey, orgId, ownerEmail, ...rest } = values

@@ -1,11 +1,13 @@
 import { Hono, type Context } from 'hono'
-import { EDITIONS, generalSetting, opportunityPolicySetting, permissionsSetting, REPORT_KINDS, scheduleInput, settingInput, type Edition, type ReportKind } from '../../../shared/scouting.ts'
+import { EDITIONS, generalSetting, opportunityPolicySetting, permissionsSetting, REPORT_KINDS, reportsSetting, retentionSetting, scheduleInput, settingInput, testReportInput, type Edition, type ReportKind, type RetentionView } from '../../../shared/scouting.ts'
 import { requireGate } from '../../lib/access.ts'
 import { bostonToday } from '../../lib/dates.ts'
 import { ApiError, idParam, parseInput, readBody } from '../../lib/http.ts'
 import { notFound, requireCan } from '../../lib/scouting/access.ts'
 import { addDays, monthRange, scouting, type Scouting } from '../../lib/scouting/context.ts'
-import { buildReport, continueRun, editionsAllowed, loadSchedules, reportHtml, reportText, reportTitle, type ReportData, type Schedule } from '../../lib/scouting/reports.ts'
+import { buildReport, continueRun, editionsAllowed, emailsLeft, loadSchedules, reportHtml, reportText, reportTitle, sendTest, type ReportData, type Schedule } from '../../lib/scouting/reports.ts'
+import { overdue, retire } from '../../lib/scouting/retention.ts'
+import { accessReview } from '../../lib/scouting/review.ts'
 import type { AppEnv } from '../../types.ts'
 
 // Reports: when they go, who gets them, what the next one would say and what past ones said. And
@@ -55,6 +57,8 @@ app.put('/reports/schedules/:kind', async (c) => {
   const input = await readBody(c, scheduleInput)
   if ((kind === 'weekly' && input.weekday === null) || (kind === 'monthly' && input.monthDay === null)) throw new ApiError(400, 'Pick the day it goes out.', { day: 'Required' })
   // Being on this list gives nobody any access: each person can only be sent what theirs already allows.
+  const { dailyEmails } = ctx.access.settings.reports
+  if (input.recipients.length > dailyEmails) throw new ApiError(422, `That’s more than the ${dailyEmails} report emails a day set in Settings.`, { recipients: `Up to ${dailyEmails}` })
   const allowed = await editionsAllowed(ctx.db, ctx.team)
   for (const entry of input.recipients) {
     const most = allowed.get(entry.email)
@@ -74,6 +78,37 @@ app.put('/reports/schedules/:kind', async (c) => {
   for (const entry of input.recipients) commit.and(`INSERT INTO report_recipients (schedule_id, email, edition, added_by) SELECT ?, ?, ?, ? WHERE ${commit.gate}`, [current.id, entry.email, entry.edition, ctx.me])
   await commit.run()
   return c.json({ items: await loadSchedules(ctx) })
+})
+
+/** Tests one person may send themselves in a day. */
+const TESTS = 5
+/** Send the report as it would look now to whoever asks, and nobody else. */
+app.post('/reports/test', async (c) => {
+  const ctx = await scouting(c)
+  requireCan(ctx.access, 'manage_reports')
+  const input = await readBody(c, testReportInput)
+  if ((await emailsLeft(ctx.db, ctx.access.settings.reports.dailyEmails)) < 1) throw new ApiError(429, 'Today’s report emails are used up. Try tomorrow, or use Preview.')
+  const today = bostonToday()
+  const { from, to } = input.kind === 'weekly' ? { from: addDays(today, -7), to: addDays(today, -1) } : monthRange(today.slice(0, 7))
+  const data = await buildReport(ctx.db, input.kind, from, to)
+  const schedule = await ctx.db.prepare('SELECT id, next_note FROM report_schedules WHERE kind = ?').bind(input.kind).first<{ id: number; next_note: string }>()
+  const commit = await ctx.commit()
+  // Counted before it goes, inside the same statement that checks the count, so pressing fast can't get past it.
+  const id = await commit
+    .first(
+      `UPDATE report_schedules SET next_note = next_note WHERE id = ? AND (SELECT COUNT(*) FROM scout_history WHERE entity = 'report' AND entity_id = 0 AND action = 'tested' AND actor_email = ? AND recorded_at >= date('now')) < ${TESTS}`,
+      [schedule!.id, ctx.me],
+      { entity: 'report', id: 0, action: 'tested', to: input.kind },
+    )
+    .run()
+    .catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 409) throw new ApiError(429, `${TESTS} tests a day each. Use Preview until tomorrow.`)
+      throw error
+    })
+  const sent = await sendTest(c.env, ctx.team, ctx.me, data, input.edition, schedule!.next_note, `${ctx.me}-${id}-${crypto.randomUUID()}`)
+  if (sent === 'quota') throw new ApiError(429, 'Proto’s email service has no more emails left today.')
+  if (sent === 'failed') throw new ApiError(502, 'The email service didn’t take it. Check that proto.boston is verified there.')
+  return c.json({ to: ctx.me, sent: sent === 'sent' })
 })
 
 /** Try the emails that failed again. Ones that went out don't go twice. */
@@ -113,7 +148,7 @@ app.post('/reports/runs/:id/correct', async (c) => {
 
 // ---- Settings ----------------------------------------------------------------------------------------------
 
-const SETTINGS = { permissions: permissionsSetting, opportunities: opportunityPolicySetting, general: generalSetting } as const
+const SETTINGS = { permissions: permissionsSetting, opportunities: opportunityPolicySetting, general: generalSetting, reports: reportsSetting, retention: retentionSetting } as const
 
 app.get('/settings', async (c) => {
   const ctx = await scouting(c)
@@ -142,6 +177,29 @@ app.put('/settings/:key', async (c) => {
     )
     .run()
   return c.body(null, 204)
+})
+
+// ---- Who can get in, and how long things stay -----------------------------------------------------------------
+
+/** Every portal account, what Scouting shows them, and why. */
+app.get('/access-review', async (c) => {
+  requireGate(c, 'admin')
+  return c.json({ item: await accessReview(await scouting(c)) })
+})
+
+app.get('/retention', async (c) => {
+  requireGate(c, 'admin')
+  const { db, access } = await scouting(c)
+  const { retention } = access.settings
+  return c.json({ item: { settings: retention, due: await overdue(db, retention) } satisfies RetentionView })
+})
+/** Clear one part of what's past its time. The page asks again until none is left. */
+app.post('/retention/clear', async (c) => {
+  requireGate(c, 'admin')
+  const { db, access, me } = await scouting(c)
+  const { retention } = access.settings
+  await retire(db, retention, me)
+  return c.json({ item: { settings: retention, due: await overdue(db, retention) } satisfies RetentionView })
 })
 
 export default app

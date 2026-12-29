@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { onTheDay, parseCsv, parseWhen, readExport } from './attendance.ts'
+import { parseCsv, parseWhen, readExport } from '../../../shared/checkinFile.ts'
+import { onTheDay } from './attendance.ts'
 
 test('CSV keeps commas, quotes and line breaks inside quotes', () => {
   assert.deepEqual(parseCsv('\uFEFFname,note\r\n"Ito, Sam","said ""hi""\nthere"\r\n\r\n'), [
@@ -34,4 +35,15 @@ test('checking in after midnight still belongs to that night; another day doesnâ
   assert.equal(onTheDay('2027-01-22 05:30:00', '2027-01-21'), true)
   assert.equal(onTheDay('2027-01-21 23:00:00', '2027-01-21'), true)
   assert.equal(onTheDay('2027-01-23 23:00:00', '2027-01-21'), false)
+})
+
+test('a file with other headings reads once someone says which is which, and that choice doesnâ€™t break the next file', () => {
+  const odd = 'When did you arrive?,Who are you?,School mail\n1/21/2027 18:04:12,Ana Ruiz,ana@bu.edu\n'
+  assert.ok(readExport(odd, 'google_form').problem)
+  const map = { at: 'when did you arrive?', name: 'Who are you?', email: 'School mail' }
+  const parsed = readExport(odd, 'google_form', map)
+  assert.equal(parsed.problem, null)
+  assert.deepEqual(parsed.rows.map((row) => [row.name, row.email, row.at]), [['Ana Ruiz', 'ana@bu.edu', '2027-01-21 23:04:12']])
+  assert.equal(readExport('Timestamp,Full name,Email address\n1/21/2027 18:04:12,Bo,bo@bu.edu\n', 'google_form', map).rows[0].email, 'bo@bu.edu')
+  assert.equal(readExport('api_id,name,email,status\ng1,Bo,bo@bu.edu,declined\n', 'luma', { status: '' }).rows.length, 1)
 })

@@ -29,8 +29,8 @@ export interface TestApp extends TestDb {
   anon: Caller
   /** Give an email portal access at a level, and optionally a role, then act as them. */
   as: (email: string, options?: { level?: 'admin' | 'board' | 'team'; areas?: string; role?: Record<string, string> }) => Promise<Caller>
-  /** Run a Cron Trigger and wait for everything it started. */
-  cron: (expression: string) => Promise<void>
+  /** Run the Cron Trigger as if it were this time, and wait for everything it started. */
+  cron: (at: string) => Promise<void>
   request: (path: string, init?: RequestInit) => Promise<Reply>
 }
 
@@ -84,9 +84,9 @@ export function testApp(vars: Record<string, unknown> = {}): TestApp {
     return caller(`__Host-proto_session=${token}`)
   }
 
-  const cron = async (expression: string) => {
+  const cron = async (at: string) => {
     const { ctx, pending } = context()
-    worker.scheduled({ cron: expression, scheduledTime: Date.now(), noRetry() {} } as never, env, ctx)
+    worker.scheduled({ cron: '17 * * * *', scheduledTime: Date.parse(at), noRetry() {} } as never, env, ctx)
     await Promise.all(pending)
   }
 

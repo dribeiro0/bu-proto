@@ -1,10 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import type { NotificationView } from '../../../shared/scouting'
 import ui from '../admin.module.css'
 import { PageHeader } from '../components/PageHeader'
 import { PlusIcon } from '../components/icons'
 import { formatRelative } from '../lib/format'
+import type { PickedPerson } from '../components/PersonPicker'
 import { AddRecord } from './forms'
 import { ScoutingContext, send, useLoadMe, useMe, useScouting } from './lib'
 import { Act, Drawer, Quiet, State } from './parts'
@@ -14,7 +15,15 @@ import styles from './scouting.module.css'
 export function ScoutingPage({ children, needs = (me) => me.role !== null }: { children: ReactNode; needs?: (me: ReturnType<typeof useMe>['me']) => boolean }) {
   const { me, error, reload } = useLoadMe()
   const session = useMemo(() => (me ? { me, refresh: reload } : null), [me, reload])
-  const [adding, setAdding] = useState(false)
+  // Someone's page in People sends them here to be added. Kept out of the address: it's a name.
+  const location = useLocation()
+  const navigate = useNavigate()
+  const sent = (location.state as { add?: PickedPerson } | null)?.add ?? null
+  const [adding, setAdding] = useState(sent !== null)
+  const close = () => {
+    setAdding(false)
+    if (sent) void navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+  }
   return (
     <div className={ui.page}>
       <PageHeader
@@ -35,7 +44,7 @@ export function ScoutingPage({ children, needs = (me) => me.role !== null }: { c
       {session ? (
         <ScoutingContext value={session}>
           {needs(session.me) ? children : <div className={ui.empty}><h2>This part isn’t yours</h2><p>{session.me.role === 'board' ? 'The board’s view is on the Dashboard: totals, announcements and reports.' : 'A president gives people a part in Scouting on the Roles page.'}</p></div>}
-          {adding && <AddRecord onClose={() => setAdding(false)} />}
+          {adding && <AddRecord person={sent} onClose={close} />}
         </ScoutingContext>
       ) : error ? (
         <div className={ui.empty} role="alert"><h2>{error.status === 404 ? 'Scouting isn’t switched on' : 'Scouting couldn’t load'}</h2><p>{error.status === 404 ? 'It’s built but still off here.' : error.message}</p></div>

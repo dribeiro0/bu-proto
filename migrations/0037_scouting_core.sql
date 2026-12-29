@@ -80,6 +80,23 @@ CREATE TABLE scout_history (
 CREATE INDEX scout_history_entity ON scout_history (entity, entity_id, id);
 CREATE INDEX scout_history_metric ON scout_history (entity, action, to_value, occurred_on);
 CREATE INDEX scout_history_track ON scout_history (track_id, id);
+-- Giving someone a part in Scouting happens on the portal's Roles page. Written down here, whichever code does it.
+CREATE TRIGGER scout_access_given AFTER INSERT ON role_holders
+WHEN NEW.email IS NOT NULL AND EXISTS (SELECT 1 FROM roles WHERE id = NEW.role_id AND (scouting <> '' OR content_access <> ''))
+BEGIN INSERT INTO scout_history (change_id, entity, entity_id, action, to_value, actor_email, occurred_on)
+  VALUES ('access:' || lower(hex(randomblob(16))), 'access', NEW.role_id, 'given', NEW.email, NEW.created_by, date('now')); END;
+CREATE TRIGGER scout_access_linked AFTER UPDATE OF email ON role_holders
+WHEN NEW.email IS NOT OLD.email AND EXISTS (SELECT 1 FROM roles WHERE id = NEW.role_id AND (scouting <> '' OR content_access <> ''))
+BEGIN INSERT INTO scout_history (change_id, entity, entity_id, action, from_value, to_value, actor_email, occurred_on)
+  VALUES ('access:' || lower(hex(randomblob(16))), 'access', NEW.role_id, 'given', COALESCE(OLD.email, ''), COALESCE(NEW.email, ''), '', date('now')); END;
+CREATE TRIGGER scout_access_taken AFTER DELETE ON role_holders
+WHEN OLD.email IS NOT NULL AND EXISTS (SELECT 1 FROM roles WHERE id = OLD.role_id AND (scouting <> '' OR content_access <> ''))
+BEGIN INSERT INTO scout_history (change_id, entity, entity_id, action, from_value, actor_email, occurred_on)
+  VALUES ('access:' || lower(hex(randomblob(16))), 'access', OLD.role_id, 'taken', OLD.email, '', date('now')); END;
+CREATE TRIGGER scout_access_role AFTER UPDATE OF scouting, content_access ON roles
+WHEN NEW.scouting <> OLD.scouting OR NEW.content_access <> OLD.content_access
+BEGIN INSERT INTO scout_history (change_id, entity, entity_id, action, from_value, to_value, actor_email, occurred_on)
+  VALUES ('access:' || lower(hex(randomblob(16))), 'access', NEW.id, 'role', trim(OLD.scouting || ' ' || OLD.content_access), trim(NEW.scouting || ' ' || NEW.content_access), '', date('now')); END;
 -- What erasing a person took out of past totals. No link to the person.
 CREATE TABLE scout_metric_adjustments (
   month TEXT NOT NULL CHECK ((month || '-01') IS date(month || '-01')),

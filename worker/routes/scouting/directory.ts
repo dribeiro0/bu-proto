@@ -3,6 +3,7 @@ import {
   addPersonInput,
   artifactInput,
   confirmNameInput,
+  FOUND_LABELS,
   conversationInput,
   memberLinkInput,
   mergeInput,
@@ -17,13 +18,12 @@ import {
 import { requireGate } from '../../lib/access.ts'
 import { bostonToday } from '../../lib/dates.ts'
 import { ApiError, idParam, readBody } from '../../lib/http.ts'
-import { loadPeople } from '../../lib/peopleData.ts'
-import { detailSql, editableTrack, notFound, personDetailSql, requireCan, requireScout, summarySql, trackFor } from '../../lib/scouting/access.ts'
+import { detailSql, editableTrack, mineListSql, notFound, requireCan, requireScout, summarySql, trackFor } from '../../lib/scouting/access.ts'
 import type { Change } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
 import { listTracks, loadPerson, type ListQuery } from '../../lib/scouting/directory.ts'
-import { keepTotals } from '../../lib/scouting/metrics.ts'
-import { contactFor, erasePerson, mergeConflicts, mergeStatements } from '../../lib/scouting/people.ts'
+import { findPeople, fromSignup, knownBy } from '../../lib/scouting/find.ts'
+import { contactFor, copyOf, deleteTrack, erasePerson, mentionsOf, mergeConflicts, mergeStatements } from '../../lib/scouting/people.ts'
 import { assertAssignable } from '../../lib/scouting/team.ts'
 import { afterMove, ownerChange } from '../../lib/scouting/transfers.ts'
 import type { AppEnv } from '../../types.ts'
@@ -55,12 +55,19 @@ app.get('/people', async (c) => {
   return c.json(await listTracks(ctx, query, pageOf(c)))
 })
 
+/** Anyone Proto already knows, to start scouting: People, leads, and everyone who has signed up for something. */
+app.get('/find', async (c) => {
+  const ctx = await scouting(c)
+  requireScout(ctx.access)
+  return c.json({ items: await findPeople(ctx, (c.req.query('q') ?? '').trim().slice(0, 100)) })
+})
+
 /** People this viewer can record things about, for pickers. */
 app.get('/people/mine', async (c) => {
   const { db, access } = await scouting(c)
   requireScout(access)
   const { results } = await db
-    .prepare(`SELECT c.id, c.name FROM contacts c WHERE ${personDetailSql(access, 'c.id')} ORDER BY c.name COLLATE NOCASE`)
+    .prepare(`SELECT DISTINCT c.id, c.name FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id WHERE ${access.can('see_all') ? '1' : mineListSql(access)} ORDER BY c.name COLLATE NOCASE`)
     .all<{ id: number; name: string }>()
   return c.json({ items: results })
 })
@@ -70,17 +77,24 @@ app.post('/people', async (c) => {
   const { db, access, team, me } = ctx
   requireScout(access)
   const input = await readBody(c, addPersonInput)
-  const found = input.personKey ? await contactFor(db, input.personKey) : null
+  // A sign-up is only a name and an email. Whoever it belongs to in People is used; otherwise they're added now.
+  const signup = input.personKey?.includes(':') ? await fromSignup(db, input.personKey) : null
+  const personKey = signup ? ('personKey' in signup ? signup.personKey : null) : input.personKey
+  if (signup && 'name' in signup) Object.assign(input, signup)
+  if (signup) input.source ||= FOUND_LABELS[input.personKey!.split(':')[0]]
+  const found = personKey ? await contactFor(db, personKey) : null
   const contactId = found?.contactId ?? null
 
   if (!found) {
     if (!input.name) throw new ApiError(400, 'Check the highlighted fields.', { name: 'Who are they?' })
     // Everyone in the portal can already see People, so pointing at a match gives nothing away.
-    const { summaries } = await loadPeople(db)
-    const sameEmail = input.email ? summaries.find((person) => person.email.toLowerCase() === input.email) : undefined
+    const sameEmail = input.email ? await knownBy(db, input.email) : null
     if (sameEmail) throw new ApiError(409, `${sameEmail.name} is already in People with that email. Pick them instead.`, { duplicate: sameEmail.key })
     if (!input.confirmNew) {
-      const alike = summaries.find((person) => person.name.trim().toLowerCase() === input.name.toLowerCase())
+      const alike = await db
+        .prepare(`SELECT 'm' || id AS key, name FROM members WHERE name = ?1 COLLATE NOCASE UNION ALL SELECT 'c' || id, name FROM contacts WHERE name = ?1 COLLATE NOCASE LIMIT 1`)
+        .bind(input.name)
+        .first<{ key: string; name: string }>()
       const sameLink = input.url ? await db.prepare('SELECT id, name FROM contacts WHERE link = ? LIMIT 1').bind(input.url).first<{ id: number; name: string }>() : null
       if (alike || sameLink) throw new ApiError(409, `${alike?.name ?? sameLink?.name} is already in People. Is this the same person?`, { possible: alike?.key ?? `c${sameLink?.id}` })
     }
@@ -378,12 +392,7 @@ app.delete('/tracks/:id', async (c) => {
   const track = await editableTrack(ctx.db, ctx.access, idParam(c))
   if (confirmName.trim() !== track.name) throw new ApiError(409, 'Type their name exactly as it’s written.', { confirmName: 'Doesn’t match' })
   const commit = await ctx.commit()
-  commit
-    .first('UPDATE scout_tracks SET version = version + 1 WHERE id = ? AND version = ?', [track.id, track.version], { entity: 'track', id: track.id, action: 'deleted', from: track.kind })
-    .add(keepTotals(ctx.db, 'track_id', track.id, commit.gate))
-    .and(`DELETE FROM scout_tracks WHERE id = ? AND ${commit.gate}`, [track.id])
-    .and(`DELETE FROM scout_profiles WHERE id = ? AND do_not_contact = 0 AND NOT EXISTS (SELECT 1 FROM scout_tracks WHERE profile_id = ?) AND ${commit.gate}`, [track.profile_id, track.profile_id])
-  await commit.run()
+  await deleteTrack(ctx.db, commit, track).run()
   return c.body(null, 204)
 })
 
@@ -438,7 +447,20 @@ app.post('/people/:id/erase', async (c) => {
   // The one row left says that someone was erased, when, and by whom. Not who.
   commit.first('UPDATE contacts SET updated_at = updated_at WHERE id = ?', [id], { entity: 'person', id: 0, action: 'erased' })
   await commit.add(await erasePerson(ctx.db, id, commit.gate)).run()
-  return c.body(null, 204)
+  // What people typed can still name them. Nothing can tell which "Sam" that is, so it's for a person to look at.
+  return c.json({ mentions: await mentionsOf(ctx.db, person.name) })
+})
+
+/** Everything Scouting holds on someone, for when they ask for a copy. */
+app.get('/people/:id/copy', async (c) => {
+  requireGate(c, 'admin')
+  const ctx = await scouting(c)
+  const id = idParam(c)
+  const copy = await copyOf(ctx.db, id)
+  if (!copy) throw notFound()
+  const commit = await ctx.commit()
+  await commit.first('UPDATE contacts SET updated_at = updated_at WHERE id = ?', [id], { entity: 'person', id, action: 'copied' }).run()
+  return c.json(copy)
 })
 
 export default app

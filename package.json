@@ -12,6 +12,7 @@
     "test:e2e": "playwright test",
     "demo:scouting": "node e2e/demo.mjs",
     "stress:scouting": "node e2e/stress.mjs",
+    "limits:scouting": "node --import ./worker/test/register.mjs e2e/limits.mjs",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply DB --local",

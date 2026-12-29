@@ -55,6 +55,7 @@ CREATE TABLE event_participation (
   CHECK (attendance <> 'attended' OR (method <> '' AND evidence <> ''))
 );
 CREATE INDEX event_participation_person ON event_participation (contact_id, attendance);
+CREATE INDEX event_participation_invited ON event_participation (invited_on) WHERE invited_on IS NOT NULL;
 CREATE UNIQUE INDEX event_participation_walk_in ON event_participation (event_id, walk_in_email) WHERE walk_in_email IS NOT NULL;
 -- Two contact rows for one person (same email, or the member's email) can't both be on an event.
 CREATE TRIGGER event_participation_one_person_insert BEFORE INSERT ON event_participation

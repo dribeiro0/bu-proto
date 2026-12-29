@@ -1,8 +1,9 @@
-import { CHANNEL_LABELS, METRIC_LABELS, METRICS, SMALL_GROUP, type Edition, type Metric, type ReportKind, type ReportScheduleView } from '../../../shared/scouting.ts'
+import { CHANNEL_LABELS, METRIC_LABELS, METRICS, EMAIL_DAY, SMALL_GROUP, type Edition, type Metric, type ReportKind, type ReportScheduleView } from '../../../shared/scouting.ts'
 import { escapeHtml, renderEmail } from '../emailTemplate.ts'
 import { sendPersonalEmail } from '../resend.ts'
 import { heldRolesByEmail } from '../roles.ts'
 import { effectiveAccess, parseAreas, type AdminLevel } from '../../../shared/access.ts'
+import { loadSettings } from './access.ts'
 import { addDays, monthRange, type Scouting } from './context.ts'
 import { tally, type Counts } from './metrics.ts'
 import type { Team } from './team.ts'
@@ -199,14 +200,47 @@ function scoutingEmail(input: Parameters<typeof renderEmail>[0]) {
 
 /** How long to wait before trying a failed email again. After the last, it's marked failed and the Head is told. */
 const RETRY_HOURS = [1, 4, 12]
-/** Emails one hourly run sends. The rest go in the next. */
-const PER_RUN = 40
+/** Emails one hourly run sends. The rest go in the next: writing each one takes some of the run's 10 ms. */
+const PER_RUN = 10
+/** A run still owing emails after this long gives up on them: last week's digest isn't news. */
+const GIVE_UP_DAYS = 5
+/** Kept free for the rest of Proto (invites, asks, the inbox), whatever the reports' own limit says. */
+const LEAVE = 15
+
+/** How many more report emails may go today (UTC, as the provider counts), with the site's list emails taken off too. */
+export async function emailsLeft(db: D1Database, daily: number, now = new Date()): Promise<number> {
+  const today = now.toISOString().slice(0, 10)
+  const row = await db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM report_deliveries WHERE status = 'accepted' AND updated_at >= ?1) + (SELECT COUNT(*) FROM scout_history WHERE entity = 'report' AND entity_id = 0 AND action = 'tested' AND recorded_at >= ?1) AS ours,
+         (SELECT COALESCE(SUM(sent_count), 0) FROM email_campaigns WHERE created_at >= ?1) AS others`,
+    )
+    .bind(today)
+    .first<{ ours: number; others: number }>()
+  const { ours, others } = row!
+  return Math.max(0, Math.min(daily - ours, EMAIL_DAY - LEAVE - others - ours))
+}
+
+/** One report to one person, exactly as the schedule sends it. */
+async function sendOne(env: Env, team: Team, email: string, data: ReportData, edition: Edition, note: string, key: string, test = false): Promise<'sent' | 'logged' | 'failed' | 'quota'> {
+  const subject = `${test ? '[Test] ' : ''}${reportTitle(data)}`
+  const mail = scoutingEmail({ subject, body: reportText(data, edition, note, email), recipient: { email, name: team.mate(email).name }, reason: { kind: 'admin' }, origin: ORIGIN })
+  let quota = false
+  const sent = await sendPersonalEmail(env, { to: [email], cc: [], replyTo: String(env.EMAIL_REPLY_TO || env.EMAIL_FROM), subject: mail.subject, html: mail.html, text: mail.text, attachments: [] }, key, (status, detail) => {
+    quota ||= status === 429 && detail.includes('quota_exceeded')
+  })
+  return sent === 'failed' && quota ? 'quota' : sent
+}
+
+/** Send someone the report as it would look now, to them alone. `key` is new for each test. */
+export const sendTest = (env: Env, team: Team, email: string, data: ReportData, edition: Edition, note: string, key: string) => sendOne(env, team, email, data, edition, note, `scouting-test-${key}`, true)
 
 /** Build a run if it hasn't been, then send whatever's still owed. Safe to call again at any point. */
 export async function continueRun(env: Env, team: Team, runId: number, now = new Date()): Promise<void> {
   const db = env.DB
-  const stamp = now.toISOString().slice(0, 19).replace('T', ' ')
-  const lease = new Date(now.getTime() + 10 * 60_000).toISOString().slice(0, 19).replace('T', ' ')
+  const at = (hours: number) => new Date(now.getTime() + hours * 3_600_000).toISOString().slice(0, 19).replace('T', ' ')
+  const stamp = at(0)
+  const lease = at(1 / 6)
   const run = await db
     .prepare(`UPDATE report_runs SET lease_until = ? WHERE id = ? AND status IN ('building', 'sending') AND (lease_until IS NULL OR lease_until < ?) RETURNING *`)
     .bind(lease, runId, stamp)
@@ -227,28 +261,38 @@ export async function continueRun(env: Env, team: Team, runId: number, now = new
         db.prepare(`UPDATE report_schedules SET next_note = '' WHERE id = ? AND next_note = ?`).bind(run.schedule_id, note),
       ])
     }
+    await db
+      .prepare(`UPDATE report_deliveries SET status = 'failed', error_code = 'too_late' WHERE run_id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM report_runs WHERE id = run_id AND created_at < ?)`)
+      .bind(run.id, at(-GIVE_UP_DAYS * 24))
+      .run()
+    const { reports } = await loadSettings(db)
+    const most = Math.min(PER_RUN, await emailsLeft(db, reports.dailyEmails, now))
     const allowed = await editionsAllowed(db, team)
     const { results: owed } = await db
-      .prepare(`SELECT * FROM report_deliveries WHERE run_id = ? AND status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY id LIMIT ${PER_RUN}`)
-      .bind(run.id, stamp)
+      .prepare(`SELECT * FROM report_deliveries WHERE run_id = ? AND status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY id LIMIT ?`)
+      .bind(run.id, stamp, most)
       .all<{ id: number; email: string; edition: Edition; attempts: number }>()
     for (const row of owed) {
-      const most = allowed.get(row.email.toLowerCase())
+      const top = allowed.get(row.email.toLowerCase())
       // Whoever lost their access since they were added gets nothing; a scout who left for the board gets the board's.
-      const edition: Edition | null = !most ? null : most === 'board' ? 'board' : row.edition
+      const edition: Edition | null = !top ? null : top === 'board' ? 'board' : row.edition
       const save = (status: string, attempts: number, next: string | null, code = '') =>
-        db.prepare(`UPDATE report_deliveries SET status = ?, attempts = ?, next_attempt_at = ?, error_code = ?, updated_at = datetime('now') WHERE id = ?`).bind(status, attempts, next, code, row.id).run()
+        db.prepare(`UPDATE report_deliveries SET status = ?, attempts = ?, next_attempt_at = ?, error_code = ?, updated_at = ? WHERE id = ?`).bind(status, attempts, next, code, stamp, row.id).run()
       if (!edition) {
         await save('skipped', row.attempts, null, 'no_access')
         continue
       }
-      const email = scoutingEmail({ subject: reportTitle(data), body: reportText(data, edition, note, row.email), recipient: { email: row.email, name: team.mate(row.email).name }, reason: { kind: 'admin' }, origin: ORIGIN })
       // The same key every attempt, so an email whose answer got lost can't go out twice.
-      const sent = await sendPersonalEmail(env, { to: [row.email], cc: [], replyTo: String(env.EMAIL_REPLY_TO || env.EMAIL_FROM), subject: email.subject, html: email.html, text: email.text, attachments: [] }, `scouting-report-${row.id}`)
+      const sent = await sendOne(env, team, row.email, data, edition, note, `scouting-report-${row.id}`)
+      if (sent === 'quota') {
+        // Nobody's fault and nothing to retry today: the rest wait for tomorrow's, with their tries intact.
+        await db.prepare(`UPDATE report_deliveries SET next_attempt_at = ?, error_code = 'quota' WHERE run_id = ? AND status = 'pending'`).bind(`${new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10)} 00:30:00`, run.id).run()
+        break
+      }
       if (sent === 'sent') await save('accepted', row.attempts + 1, null)
       else if (sent === 'logged') await save('logged', row.attempts + 1, null)
       else if (row.attempts >= RETRY_HOURS.length) await save('failed', row.attempts + 1, null, 'send_failed')
-      else await save('pending', row.attempts + 1, new Date(now.getTime() + RETRY_HOURS[row.attempts] * 3_600_000).toISOString().slice(0, 19).replace('T', ' '), 'send_failed')
+      else await save('pending', row.attempts + 1, at(RETRY_HOURS[row.attempts]), 'send_failed')
     }
     const left = (await db.prepare(`SELECT SUM(status = 'pending') AS pending, SUM(status = 'failed') AS failed, SUM(status IN ('accepted', 'logged')) AS done FROM report_deliveries WHERE run_id = ?`).bind(run.id).first<{ pending: number | null; failed: number | null; done: number | null }>())!
     if (!left.pending) {

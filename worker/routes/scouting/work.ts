@@ -19,7 +19,8 @@ import {
 } from '../../../shared/scouting.ts'
 import { bostonToday } from '../../lib/dates.ts'
 import { ApiError, idParam, readBody } from '../../lib/http.ts'
-import { campusFor, campusMineSql, detailSql, editableTrack, lit, mineSql, notFound, requireCan, requireScout, summarySql } from '../../lib/scouting/access.ts'
+import { campusFor, campusMineSql, detailSql, editableTrack, lit, mineListSql, notFound, requireCan, requireScout, summarySql } from '../../lib/scouting/access.ts'
+import { kept } from '../../lib/scouting/cache.ts'
 import { monthRange, scouting, type Scouting } from '../../lib/scouting/context.ts'
 import { tally, type Tally } from '../../lib/scouting/metrics.ts'
 import { loadNotifications, markRead } from '../../lib/scouting/notifications.ts'
@@ -328,6 +329,27 @@ app.patch('/tasks/:id', async (c) => {
 
 // ---- Dashboard ----------------------------------------------------------------------------------------------------
 
+type Outcome = Omit<Dashboard['outcomes'], 'returning'> & { returned: number }
+/** How it's gone so far for the people `whose` (a condition on a track, t) covers. */
+async function outcomes(db: D1Database, whose: string): Promise<Outcome> {
+  const row = await db
+    .prepare(
+      `WITH people AS (SELECT DISTINCT p.contact_id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE t.archived_at IS NULL AND ${whose}),
+         came AS (SELECT a.contact_id, COUNT(*) AS n FROM event_participation a JOIN people ON people.contact_id = a.contact_id WHERE a.attendance = 'attended' GROUP BY a.contact_id)
+       SELECT (SELECT COALESCE(SUM(n), 0) FROM came) AS attendance, (SELECT COUNT(*) FROM came WHERE n > 1) AS returned,
+         (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status NOT IN ('connected', 'closed') AND ${whose}) AS openOpportunities,
+         (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status = 'connected' AND ${whose}) AS connections`,
+    )
+    .first<Outcome>()
+  return row!
+}
+async function stagesOf(db: D1Database, whose: string): Promise<{ kind: 'builder' | 'prospect'; stage: string; n: number }[]> {
+  const { results } = await db
+    .prepare(`SELECT t.kind, CASE WHEN t.state = 'closed' THEN 'closed' ELSE t.stage END AS stage, COUNT(*) AS n FROM scout_tracks t NOT INDEXED WHERE t.archived_at IS NULL AND ${whose} GROUP BY 1, 2`)
+    .all<{ kind: 'builder' | 'prospect'; stage: string; n: number }>()
+  return results
+}
+
 app.get('/dashboard', async (c) => {
   const ctx = await scouting(c)
   const { db, access, team, me } = ctx
@@ -366,24 +388,12 @@ app.get('/dashboard', async (c) => {
     loadQueue(ctx, own),
     loadObjectives(ctx, month),
     // Cumulative, as the prototype has it: how it's going overall, not this month's score.
-    db
-      .prepare(
-        `WITH people AS (SELECT DISTINCT p.contact_id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE t.archived_at IS NULL AND ${own ? mineSql(access) : summarySql(access)}),
-           came AS (SELECT a.contact_id, COUNT(*) AS n FROM event_participation a JOIN people ON people.contact_id = a.contact_id WHERE a.attendance = 'attended' GROUP BY a.contact_id)
-         SELECT (SELECT COALESCE(SUM(n), 0) FROM came) AS attendance, (SELECT COUNT(*) FROM came WHERE n > 1) AS returned,
-           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status NOT IN ('connected', 'closed') AND ${own ? mineSql(access) : summarySql(access)}) AS openOpportunities,
-           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status = 'connected' AND ${own ? mineSql(access) : summarySql(access)}) AS connections`,
-      )
-      .first<Omit<Dashboard['outcomes'], 'returning'> & { returned: number }>(),
-    own
-      ? null
-      : db
-          .prepare(`SELECT t.kind, CASE WHEN t.state = 'closed' THEN 'closed' ELSE t.stage END AS stage, COUNT(*) AS n FROM scout_tracks t WHERE t.archived_at IS NULL AND ${summarySql(access)} GROUP BY 1, 2`)
-          .all<{ kind: 'builder' | 'prospect'; stage: string; n: number }>(),
+    kept(db, `outcomes:${own ? `${me}:mine` : summarySql(access)}`, () => outcomes(db, own ? mineListSql(access) : summarySql(access))),
+    own ? null : kept(db, `pipeline:${summarySql(access)}`, () => stagesOf(db, summarySql(access))),
     own ? [] : loadSchedules(ctx),
   ])
   const pipeline: Dashboard['pipeline'] = stages && { builder: {}, prospect: {} }
-  for (const row of stages?.results ?? []) pipeline![row.kind][row.stage] = row.n
+  for (const row of stages ?? []) pipeline![row.kind][row.stage] = row.n
   const view: Dashboard = {
     month,
     announcements,
@@ -391,7 +401,7 @@ app.get('/dashboard', async (c) => {
     queue,
     objectives: objectives.filter((row) => row.owner && (!own || row.owner.email === me)),
     focus: objectives.filter((row) => !row.owner),
-    outcomes: { attendance: outcome!.attendance, returning: outcome!.returned, openOpportunities: outcome!.openOpportunities, connections: outcome!.connections },
+    outcomes: { attendance: outcome.attendance, returning: outcome.returned, openOpportunities: outcome.openOpportunities, connections: outcome.connections },
     pipeline,
     proposals: access.can('set_targets') ? targets.filter((row) => row.proposed !== null).map((row) => ({ scout: team.mate(row.scout_email), metric: row.metric, proposed: row.proposed!, target: row.target })) : [],
     reports,
@@ -416,16 +426,15 @@ async function scoutCards(ctx: Scouting, month: string): Promise<{ cards: ScoutC
   const { db, access, team } = ctx
   const { from, to } = monthRange(month)
   // Counts only cover what the viewer may know about, so a number can't hint at a restricted prospect.
-  const [work, targets, counts] = await Promise.all([
-    db.batch<{ email: string; kind: string; n: number }>([
-      db.prepare(`SELECT lower(t.owner_email) AS email, t.kind, COUNT(*) AS n FROM scout_tracks t WHERE t.owner_email IS NOT NULL AND t.state <> 'closed' AND t.archived_at IS NULL AND ${summarySql(access)} GROUP BY 1, 2`),
+  const [rows, targets, counts] = await Promise.all([
+    kept(db, `load:${summarySql(access)}`, async () => (await db.batch<{ email: string; kind: string; n: number }>([
+      db.prepare(`SELECT lower(t.owner_email) AS email, t.kind, COUNT(*) AS n FROM scout_tracks t NOT INDEXED WHERE t.owner_email IS NOT NULL AND t.state <> 'closed' AND t.archived_at IS NULL AND ${summarySql(access)} GROUP BY 1, 2`),
       db.prepare(`SELECT lower(owner_email) AS email, 'campus' AS kind, COUNT(*) AS n FROM campus_relationships WHERE owner_email IS NOT NULL AND state <> 'closed' AND archived_at IS NULL GROUP BY 1`),
       db.prepare(`SELECT lower(to_email) AS email, 'requests' AS kind, COUNT(*) AS n FROM scout_requests WHERE status IN ('open', 'in_progress', 'accepted') GROUP BY 1`),
-    ]),
+    ])).flatMap((result) => result.results)),
     loadTargets(db, month),
     tally(db, from, to, month),
   ])
-  const rows = work.flatMap((result) => result.results)
   const n = (email: string, kind: string) => rows.find((row) => row.email === email && row.kind === kind)?.n ?? 0
   const [main] = access.settings.general.dashboardMetrics
   const cards = team.roster.map((entry) => ({

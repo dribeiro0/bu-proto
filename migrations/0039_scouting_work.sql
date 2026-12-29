@@ -15,6 +15,8 @@ CREATE TABLE scout_conversations (
 );
 CREATE INDEX scout_conversations_track ON scout_conversations (track_id, happened_on);
 CREATE INDEX scout_conversations_campus ON scout_conversations (campus_id, happened_on);
+-- A month's numbers read that month, not every conversation there's been.
+CREATE INDEX scout_conversations_day ON scout_conversations (happened_on);
 CREATE TRIGGER scout_conversations_private BEFORE INSERT ON scout_conversations
 WHEN NEW.shared_interaction_id IS NOT NULL AND EXISTS (SELECT 1 FROM scout_tracks t WHERE t.id = NEW.track_id AND t.kind = 'prospect')
 BEGIN SELECT RAISE(ABORT, 'prospect conversations stay in Scouting'); END;

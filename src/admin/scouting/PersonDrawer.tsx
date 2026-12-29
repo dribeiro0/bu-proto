@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { CLOSE_REASON_LABELS, CLOSE_REASONS, CONVERSATION_LABELS, ENGAGEMENT_LABELS, STAGE_LABELS, STAGES, type Conversation, type HistoryRow, type PersonRecord, type Task, type TrackDetail, type TrackKind } from '../../../shared/scouting'
 import ui from '../admin.module.css'
 import { formatRelative } from '../lib/format'
+import { useToast } from '../lib/toast'
 import { NewContent } from './ContentForm'
 import { FitPanel } from './FitPanel'
 import { ConversationForm, EngagementForm, RequestForm, TaskForm } from './forms'
@@ -14,6 +15,13 @@ import styles from './scouting.module.css'
 import { engagementTone, stageTone } from './tones'
 
 type Dialog = 'profile' | 'track' | 'close' | 'log' | 'task' | 'artifact' | 'event' | 'opportunity' | 'nominate' | 'request' | 'handoff' | 'share' | 'delete' | 'erase' | 'merge' | 'member' | null
+
+/** Everything Scouting has on someone, as a file to send them when they ask. Look it over first: it holds what others wrote. */
+async function saveCopy(id: number): Promise<void> {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(await send('GET', `/people/${id}/copy`), null, 2)], { type: 'application/json' }))
+  Object.assign(document.createElement('a'), { href: url, download: `scouting-copy-${id}.json` }).click()
+  URL.revokeObjectURL(url)
+}
 
 export function PersonDrawer({ id, track: preferred, onClose }: { id: number; track: TrackKind; onClose: () => void }) {
   const { set } = useParams()
@@ -34,6 +42,7 @@ function Record({ person, track, reload, onClose }: { person: PersonRecord; trac
   const mates = useMates()
   const [dialog, setDialog] = useState<Dialog>(null)
   const [correcting, setCorrecting] = useState<Conversation | null>(null)
+  const toast = useToast()
   const close = () => setDialog(null)
   const path = `/tracks/${track.id}`
   const patch = (change: object) => (key: string) => send('PATCH', path, { version: track.version, ...change }, key).then(reload)
@@ -115,7 +124,7 @@ function Record({ person, track, reload, onClose }: { person: PersonRecord; trac
           </Panel>
           <div className={styles.actions}>{button('Nominate for Wins Wall', 'nominate')}{button('Request help', 'request')}</div>
           <History rows={open.history} />
-          {(me.can.delete_records || me.role === 'admin') && <div className={styles.actions}>{me.can.delete_records && button('Delete this track', 'delete')}{me.role === 'admin' && <>{button('Merge with someone', 'merge')}{button('Erase this person', 'erase')}</>}</div>}
+          {(me.can.delete_records || me.role === 'admin') && <div className={styles.actions}>{me.can.delete_records && button('Delete this track', 'delete')}{me.role === 'admin' && <>{button('Merge with someone', 'merge')}<Act done="Saved to your downloads" work={() => saveCopy(person.id)}>Copy of what we hold</Act>{button('Erase this person', 'erase')}</>}</div>}
         </>
       )}
 
@@ -134,7 +143,7 @@ function Record({ person, track, reload, onClose }: { person: PersonRecord; trac
       {dialog === 'share' && <Form title="Share with another scout" submit="Share" done="Shared" fields={[{ key: 'email', label: 'Scout', options: mateOptions(mates.filter((mate) => mate.email !== track.owner?.email), 'Pick a scout') }]} note="They can open and change everything on this track, private notes included." onSave={(values, key) => send('PUT', `${path}/collaborators/${encodeURIComponent(String(values.email))}`, undefined, key).then(reload)} onClose={close} />}
       {dialog === 'member' && <Form title="Link to a member" submit="Link" done="Linked" initial={{ memberId: person.identity?.suggestedMember?.id ?? '' }} fields={[{ key: 'memberId', label: 'Member number', type: 'number', hint: 'In their People page’s address: m12 is 12.' }, { key: 'evidence', label: 'How do you know it’s them?' }]} onSave={(values, key) => send('POST', `/people/${person.id}/member-link`, { ...values, memberId: Number(values.memberId) }, key).then(reload)} onClose={close} />}
       {dialog === 'delete' && <Form title={`Delete this ${track.kind} track?`} submit="Delete" done="Deleted" fields={[{ key: 'confirmName', label: `Type ${person.name} to confirm` }]} note="Its notes, fit, opportunities and history go for good. The person stays in People, and past totals don’t change." onSave={(values, key) => send('DELETE', path, values, key).then(onClose)} onClose={close} />}
-      {dialog === 'erase' && <Form title={`Erase ${person.name}?`} submit="Erase for good" done="Erased" fields={[{ key: 'confirmName', label: `Type ${person.name} to confirm` }]} note="Everything Proto holds on them, across the whole portal: membership, sign-ups, emails and scouting. It can’t be undone." onSave={(values, key) => send('POST', `/people/${person.id}/erase`, values, key).then(onClose)} onClose={close} />}
+      {dialog === 'erase' && <Form title={`Erase ${person.name}?`} submit="Erase for good" fields={[{ key: 'confirmName', label: `Type ${person.name} to confirm` }]} note="Everything Proto holds on them, across the whole portal: membership, sign-ups, emails and scouting. It can’t be undone." onSave={(values, key) => send<{ mentions: { where: string; id: number }[] }>('POST', `/people/${person.id}/erase`, values, key).then(({ mentions }) => { toast(mentions.length ? { text: `Erased. Teammates’ own words may still name them: ${[...new Set(mentions.map((row) => `${row.where.toLowerCase()} ${row.id}`))].join(', ')}.`, tone: 'info' } : 'Erased'); onClose() })} onClose={close} />}
       {dialog === 'merge' && <Merge person={person} onDone={reload} onClose={close} />}
     </>
   )

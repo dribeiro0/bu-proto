@@ -1,19 +1,15 @@
-import { scoutingOn } from './access.ts'
+import { loadSettings, scoutingOn } from './access.ts'
 import { bostonClock, continueRun, duePeriod, type Schedule } from './reports.ts'
+import { retire } from './retention.ts'
 import { loadTeam } from './team.ts'
 
-// Scouting's own hourly job: reports that are due, reminders, and tidying up. It has its own Cron
-// Trigger, and worker/index.ts hands it that trigger alone, so it can't set off the daily imports
-// and the daily run can't set it off.
+// Scouting's own jobs: reports that are due, reminders, and clearing out what's past its time. The
+// site's one trigger fires every hour, and worker/index.ts hands this every hour but the one the daily
+// imports have. A run on the free plan gets 10 ms of CPU, so each does a little and leaves the rest
+// for the next; every part can be run again, late or twice.
 
-/** The same text as in wrangler.jsonc. A test compares them. */
-export const SCOUTING_CRON = '5 * * * *'
-
-/** True when this trigger was Scouting's, whether or not it's switched on: nothing else should run for it. */
-export function runScoutingJobs(cron: string, env: Env, ctx: Pick<ExecutionContext, 'waitUntil'>): boolean {
-  if (cron !== SCOUTING_CRON) return false
+export function runScoutingJobs(env: Env, ctx: Pick<ExecutionContext, 'waitUntil'>): void {
   if (scoutingOn(env)) ctx.waitUntil(hourly(env))
-  return true
 }
 
 export async function hourly(env: Env, now = new Date()): Promise<void> {
@@ -25,22 +21,24 @@ export async function hourly(env: Env, now = new Date()): Promise<void> {
 
 async function reports(env: Env, now: Date): Promise<void> {
   const db = env.DB
+  const stamp = now.toISOString().slice(0, 19).replace('T', ' ')
   const { results: schedules } = await db.prepare('SELECT * FROM report_schedules').all<Schedule>()
   for (const schedule of schedules) {
     const period = duePeriod(schedule, now)
     // One run per schedule and period, whatever else happens: the table's own rule.
-    if (period) await db.prepare('INSERT OR IGNORE INTO report_runs (schedule_id, period_start, period_end) VALUES (?, ?, ?)').bind(schedule.id, period.from, period.to).run()
+    if (period) await db.prepare('INSERT OR IGNORE INTO report_runs (schedule_id, period_start, period_end, created_at) VALUES (?, ?, ?, ?)').bind(schedule.id, period.from, period.to, stamp).run()
   }
-  const { results: open } = await db.prepare(`SELECT id FROM report_runs WHERE status IN ('building', 'sending') ORDER BY id LIMIT 5`).all<{ id: number }>()
-  if (!open.length) return
-  const team = await loadTeam(env)
-  for (const run of open) await continueRun(env, team, run.id, now)
+  const open = await db.prepare(`SELECT id FROM report_runs WHERE status IN ('building', 'sending') AND (lease_until IS NULL OR lease_until < ?) ORDER BY id LIMIT 1`).bind(stamp).first<{ id: number }>()
+  if (open) await continueRun(env, await loadTeam(env), open.id, now)
 }
 
-/** Once per due date: moving the date is a new reminder, and the next hour isn't. */
+/** The hours it looks: a few a day is plenty for something due on a day, and each look reads every open task. */
+const REMIND_AT = [8, 12, 16, 20]
+
+/** Once per due date: moving the date is a new reminder, and the next look isn't. */
 async function reminders(env: Env, now: Date): Promise<void> {
   const { day, hour } = bostonClock(now)
-  if (hour < 8) return
+  if (!REMIND_AT.includes(hour)) return
   const insert = 'INSERT OR IGNORE INTO notifications (recipient_email, type, entity, entity_id, dedupe_key)'
   await env.DB.batch([
     env.DB.prepare(`${insert} SELECT owner_email, 'task_due', 'task', id, 'task_due:' || id || ':' || due_on FROM scout_tasks WHERE done_at IS NULL AND due_on <= ?`).bind(day),
@@ -49,6 +47,10 @@ async function reminders(env: Env, now: Date): Promise<void> {
   ])
 }
 
-async function tidy(env: Env): Promise<void> {
+/** Overnight in Boston, a little each hour. */
+async function tidy(env: Env, now: Date): Promise<void> {
+  if (bostonClock(now).hour > 3) return
   await env.DB.prepare(`DELETE FROM notifications WHERE read_at < datetime('now', '-90 days')`).run()
+  const { retention } = await loadSettings(env.DB)
+  if (retention.automatic) await retire(env.DB, retention, 'retention')
 }

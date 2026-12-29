@@ -1,11 +1,14 @@
 import { canChange } from '../../../shared/access.ts'
 import {
+  attendanceSetting,
   DEFAULT_SETTINGS,
   generalSetting,
   OPPORTUNITY_TYPES,
   opportunityPolicySetting,
   PERMISSION_KEYS,
   permissionsSetting,
+  reportsSetting,
+  retentionSetting,
   type OpportunityType,
   type Permission,
   type ScoutingRole,
@@ -49,18 +52,33 @@ export async function loadSettings(db: D1Database): Promise<ScoutingSettings> {
     permissions: { ...DEFAULT_SETTINGS.permissions, ...(permissionsSetting.safeParse(saved.get('permissions')).data ?? {}) },
     opportunities: { ...DEFAULT_SETTINGS.opportunities, ...(opportunityPolicySetting.safeParse(saved.get('opportunities')).data ?? {}) },
     general: generalSetting.safeParse(saved.get('general')).data ?? DEFAULT_SETTINGS.general,
+    attendance: attendanceSetting.safeParse(saved.get('attendance')).data ?? DEFAULT_SETTINGS.attendance,
+    reports: reportsSetting.safeParse(saved.get('reports')).data ?? DEFAULT_SETTINGS.reports,
+    retention: retentionSetting.safeParse(saved.get('retention')).data ?? DEFAULT_SETTINGS.retention,
   }
 }
 
-export async function loadAccess(db: D1Database, admin: Pick<AdminSession, 'email' | 'level' | 'areas'>): Promise<Access> {
+type Account = { email: string; level: AdminSession['level']; areas: readonly AdminSession['areas'][number][] }
+interface RoleParts {
+  scouting: string
+  content_access: string
+}
+
+export async function loadAccess(db: D1Database, admin: Account): Promise<Access> {
   const email = admin.email.toLowerCase()
   const [settings, { results }] = await Promise.all([
     loadSettings(db),
     db
       .prepare('SELECT r.scouting, r.content_access FROM role_holders h JOIN roles r ON r.id = h.role_id WHERE h.email = ?')
       .bind(email)
-      .all<{ scouting: string; content_access: string }>(),
+      .all<RoleParts>(),
   ])
+  return accessOf(admin, settings, results)
+}
+
+/** What someone may do, from their portal account, the roles they hold and leadership's settings. The only place that decides it. */
+export function accessOf(admin: Account, settings: ScoutingSettings, results: readonly RoleParts[]): Access {
+  const email = admin.email.toLowerCase()
   const holds = (value: string) => results.some((row) => row.scouting === value || row.content_access === value)
   const full = canChange(admin, 'admin')
   const role: ScoutingRole | null = full ? 'admin' : holds('head') ? 'head' : holds('scout') ? 'scout' : admin.level === 'board' ? 'board' : null
@@ -97,6 +115,10 @@ export const notFound = () => new ApiError(404, 'Not found.')
 /** Owned or shared: the viewer looks after it. */
 export const mineSql = (access: Access, t = 't') =>
   `(${t}.owner_email = ${lit(access.email)} OR EXISTS (SELECT 1 FROM scout_collaborators sc WHERE sc.track_id = ${t}.id AND sc.email = ${lit(access.email)}))`
+
+/** The same, for picking out a list: it goes straight to the viewer's own rows instead of trying every track. */
+export const mineListSql = (access: Access, t = 't') =>
+  `${t}.id IN (SELECT id FROM scout_tracks WHERE owner_email = ${lit(access.email)} UNION SELECT track_id FROM scout_collaborators WHERE email = ${lit(access.email)})`
 
 /** Everything on the track, private parts included, and the right to change it. */
 export const detailSql = (access: Access, t = 't') => (!access.scout ? '0' : access.can('see_all') ? '1' : mineSql(access, t))

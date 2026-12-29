@@ -79,11 +79,14 @@ app.onError((error, c) => {
 
 // The daily Cron Trigger (wrangler.jsonc) imports upcoming hackathons from MLH and Devpost, and
 // drafts a follow-up for each ask that's gone unanswered past its day (drafted, never sent).
+const DAILY_HOUR = 9
+
 export default {
   fetch: app.fetch,
   scheduled(controller, env, ctx) {
-    // Scouting has an hourly trigger of its own. Nothing below may run on that one.
-    if (runScoutingJobs(controller.cron, env, ctx)) return
+    // The trigger fires every hour. This is the 09:17 UTC one's work; the other hours are Scouting's, so
+    // neither ever shares a run, or its CPU time, with the other.
+    if (new Date(controller.scheduledTime).getUTCHours() !== DAILY_HOUR) return runScoutingJobs(env, ctx)
     ctx.waitUntil(runImports(env))
     ctx.waitUntil(draftFollowUps(env))
   },

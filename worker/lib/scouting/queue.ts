@@ -1,6 +1,6 @@
 import type { QueueItem, QueueKind } from '../../../shared/scouting.ts'
 import { bostonToday } from '../dates.ts'
-import { approvedTypes, campusEditSql, detailSql, lit, mineSql, summarySql } from './access.ts'
+import { approvedTypes, campusEditSql, detailSql, lit, mineListSql, summarySql } from './access.ts'
 import { addDays, type Scouting } from './context.ts'
 import { approvableSql } from './rows.ts'
 import { workSource } from './trov.ts'
@@ -31,6 +31,10 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
   const path = `'directory?list=' || t.kind || 's&person=' || p.contact_id`
   const reviewable = approvableSql(approvedTypes(access))
 
+  // Owners who have left, stepping from one name to the next in the index rather than through every track.
+  const gone = `WITH RECURSIVE o(email) AS (SELECT MIN(owner_email) FROM scout_tracks UNION ALL SELECT (SELECT MIN(owner_email) FROM scout_tracks WHERE owner_email > o.email) FROM o WHERE o.email IS NOT NULL)
+    SELECT email FROM o WHERE email IS NOT NULL AND lower(email) NOT IN (${[...team.assignable].map(lit).join(', ')})`
+
   const queries: [QueueKind, string][] = [
     [
       'task',
@@ -52,7 +56,7 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
     [
       'missing_step',
       `SELECT t.id, c.name AS title, 'No next step' AS detail, NULL AS due_on, t.owner_email, ${path} AS path, ${detailSql(access)} AS open FROM scout_tracks t ${person}
-       WHERE t.state = 'active' AND t.archived_at IS NULL AND t.owner_email IS NOT NULL AND ${own ? mineSql(access) : detailSql(access)}
+       WHERE t.state = 'active' AND t.archived_at IS NULL AND t.owner_email IS NOT NULL AND ${own ? mineListSql(access) : detailSql(access)}
          AND NOT EXISTS (SELECT 1 FROM scout_tasks k WHERE k.done_at IS NULL AND (k.track_id = t.id OR k.opportunity_id IN (SELECT id FROM scout_opportunities WHERE track_id = t.id)))`,
     ],
     [
@@ -64,7 +68,7 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
     [
       'unassigned',
       `SELECT t.id, c.name AS title, 'Needs a scout' AS detail, NULL AS due_on, NULL AS owner_email, ${path} AS path, 1 AS open FROM scout_tracks t ${person}
-       WHERE (t.owner_email IS NULL OR lower(t.owner_email) NOT IN (${[...team.assignable].map(lit).join(', ')})) AND t.state <> 'closed' AND t.archived_at IS NULL AND ${summarySql(access)} AND ${own && !access.can('assign') ? 0 : 1}`,
+       WHERE (t.owner_email IS NULL OR t.owner_email IN (${gone})) AND t.state <> 'closed' AND t.archived_at IS NULL AND ${summarySql(access)} AND ${own && !access.can('assign') ? 0 : 1}`,
     ],
     [
       'request',
@@ -91,8 +95,8 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
     [
       'event',
       `SELECT e.id, e.title, COUNT(DISTINCT a.contact_id) || ' invited or registered' AS detail, e.date AS due_on, NULL AS owner_email, 'directory?list=engagement&event=' || e.id AS path, 1 AS open
-       FROM events e JOIN event_participation a ON a.event_id = e.id JOIN scout_profiles p ON p.contact_id = a.contact_id JOIN scout_tracks t ON t.profile_id = p.id
-       WHERE e.date BETWEEN '${today}' AND '${soon}' AND e.placeholder = 0 AND a.response = '' AND ${own ? mineSql(access) : detailSql(access)} GROUP BY e.id`,
+       FROM events e CROSS JOIN event_participation a ON a.event_id = e.id JOIN scout_profiles p ON p.contact_id = a.contact_id JOIN scout_tracks t ON t.profile_id = p.id
+       WHERE e.date BETWEEN '${today}' AND '${soon}' AND e.placeholder = 0 AND a.response = '' AND ${own ? mineListSql(access) : detailSql(access)} GROUP BY e.id`,
     ],
     [
       'objective',

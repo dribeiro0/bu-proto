@@ -9,7 +9,7 @@ test('switched off, Scouting isn’t there: no routes, no jobs, for anyone', asy
   const admin = await app.as('admin@proto.test', { level: 'admin' })
   assert.equal((await admin.get('/me')).status, 404)
   assert.equal((await app.request('/api/scouting/checkin', { method: 'POST' })).status, 404)
-  await app.cron('5 * * * *')
+  await app.cron('2027-01-04T15:17:00Z')
 })
 
 test('the live configuration ships switched off', () => {

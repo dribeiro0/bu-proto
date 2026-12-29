@@ -5,6 +5,7 @@
 // worker/lib/scouting/access.ts; the defaults leadership can change are at the end of this file.
 
 import { z } from 'zod'
+import { FIELDS, type Field } from './checkinFile.ts'
 
 // ---- Stages, statuses and their labels ---------------------------------------------------------
 
@@ -239,6 +240,9 @@ export interface ScoutingSettings {
   permissions: Record<Permission, PermissionRole>
   opportunities: OpportunityPolicy
   general: GeneralSettings
+  attendance: z.output<typeof attendanceSetting>
+  reports: z.output<typeof reportsSetting>
+  retention: z.output<typeof retentionSetting>
 }
 const NEEDS_REVIEW = { review: true, approvers: ['head'] } as { review: boolean; approvers: Approver[] }
 const INFORMAL = { review: false, approvers: ['head'] } as { review: boolean; approvers: Approver[] }
@@ -258,6 +262,10 @@ export const DEFAULT_SETTINGS: ScoutingSettings = {
     // Any one of these is enough. 0 leaves that sign out.
     engaged: { attendances: 1, collaborations: 1, connections: 1, content: 0 },
   },
+  attendance: { luma: {}, google_form: {} },
+  reports: { dailyEmails: 30 },
+  // Leadership's to decide (docs/scouting.md). Nothing is deleted by itself until they turn it on.
+  retention: { automatic: false, closedMonths: 24, notesMonths: 24, checkinMonths: 12 },
 }
 
 // ---- Inputs ------------------------------------------------------------------------------------------
@@ -276,9 +284,27 @@ const version = z.number().int().positive()
 /** Someone in People: a member ("m12") or a contact ("c4"). */
 const personKey = z.string().regex(/^[mc]\d+$/, 'Pick someone')
 
+/** Places someone may have given us a name and an email without ever being in People. */
+export const SIGNUP_KINDS = ['rsvp', 'founder', 'role', 'fund', 'board'] as const
+export type SignupKind = (typeof SIGNUP_KINDS)[number]
+export const FOUND_LABELS: Record<string, string> = {
+  member: 'Member', lead: 'Lead', rsvp: 'Event RSVP', founder: 'Founders Circle application', role: 'Role application', fund: 'Fund interest', board: 'Board interest',
+}
+/** Someone Proto already knows, from whichever list. `key` is theirs in People, or the sign-up they came from ("rsvp:12"). */
+export interface FoundPerson {
+  key: string
+  name: string
+  email: string
+  from: string[]
+  unsubscribed: boolean
+  /** Set when they're in Scouting and this viewer may know it. */
+  personId: number | null
+  tracks: TrackKind[]
+}
+
 export const addPersonInput = z.strictObject({
-  /** Someone already in People ("m12", "c4"). Without it, name makes a new contact. */
-  personKey: personKey.optional(),
+  /** Someone already in People ("m12", "c4"), or a sign-up ("rsvp:12"). Without it, name makes a new contact. */
+  personKey: z.string().regex(new RegExp(`^([mc]|(${SIGNUP_KINDS.join('|')}):)\\d+$`), 'Pick someone').optional(),
   name: optional(120),
   email: z.union([z.literal(''), z.string().trim().toLowerCase().pipe(z.email('Not an email address').max(254))]).default(''),
   url: optionalUrl,
@@ -396,7 +422,50 @@ export const checkinInput = z.strictObject({
 })
 export const walkInInput = z.strictObject({ name: line(120), email: z.union([z.literal(''), z.string().trim().toLowerCase().pipe(z.email('Not an email address').max(254))]).default(''), evidence: line(400) })
 export const identifyInput = z.union([z.strictObject({ rowId: id, personKey }), z.strictObject({ rowId: id, addToPeople: z.literal(true) })])
-export const importInput = z.strictObject({ source: z.enum(['site', 'luma', 'google_form']), csv: z.string().max(1_500_000, 'That file is too big').default(''), preview: z.boolean().default(true) })
+/** Rows one request takes: looking is cheap, and saving is several writes a row. The page sends the next ones after. */
+export const PREVIEW_AT_ONCE = 100
+export const SAVE_AT_ONCE = 20
+export const importInput = z
+  .strictObject({
+    source: z.enum(['site', 'luma', 'google_form']),
+    preview: z.boolean().default(true),
+    /** What the page read out of the file (shared/checkinFile.ts). Our own RSVPs send none. */
+    rows: z
+      .array(
+        z.strictObject({
+          externalId: line(300),
+          name: optional(120),
+          email: z.string().trim().toLowerCase().max(254).regex(/^$|^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Not an email address'),
+          at: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/).refine((value) => !Number.isNaN(Date.parse(`${value.replace(' ', 'T')}Z`)), 'Not a time'),
+        }),
+      )
+      .max(PREVIEW_AT_ONCE)
+      .default([]),
+    /** For our own RSVPs: the last one already looked at. */
+    after: z.number().int().min(0).default(0),
+  })
+  .refine((input) => input.preview || input.rows.length <= SAVE_AT_ONCE, { message: `Up to ${SAVE_AT_ONCE} at a time`, path: ['rows'] })
+/**
+ * Email is shared with the rest of Proto: our provider's free plan sends 100 a day for everything. Reports
+ * stop at this many a day, and carry on the next.
+ */
+export const EMAIL_DAY = 100
+export const reportsSetting = z.strictObject({ dailyEmails: z.number().int().min(1).max(80) })
+const months = z.number().int().min(0).max(120)
+/** How long things are kept, in months. 0 keeps them until someone deletes them. */
+export const retentionSetting = z.strictObject({
+  /** Off: what's past its time is only counted, for someone to clear. On: it goes by itself, a little each night. */
+  automatic: z.boolean(),
+  /** Closed or archived builders and prospects, from when they last changed. */
+  closedMonths: months,
+  /** Conversations and notes, from the day they happened. The entry stays, without its words. */
+  notesMonths: months,
+  /** Check-in answers and guest lists, and the names of people nobody matched. */
+  checkinMonths: months,
+})
+const columnMap = z.partialRecord(z.enum(FIELDS as [Field, ...Field[]]), z.string().trim().max(120))
+/** Which column is which in the files Proto really gets, remembered from the last import. */
+export const attendanceSetting = z.strictObject({ luma: columnMap.default({}), google_form: columnMap.default({}) })
 /** What a form's script sends for each answer (docs/scouting.md). */
 export const checkinHookInput = z.strictObject({
   code: line(20),
@@ -563,6 +632,7 @@ export const scheduleInput = z.strictObject({
   nextNote: optional(2000),
   recipients: z.array(z.strictObject({ email: teammate, edition: z.enum(EDITIONS) })).max(60),
 })
+export const testReportInput = z.strictObject({ kind: z.enum(REPORT_KINDS), edition: z.enum(EDITIONS) })
 export const settingInput = z.strictObject({ version: z.number().int().min(0), value: z.unknown() })
 
 // ---- Shapes the Worker answers with -----------------------------------------------------------------------
@@ -737,9 +807,8 @@ export interface ImportResult {
   walkIns: number
   unclear: number
   already: number
-  skipped: number
-  /** New rows left for the next request. */
-  remaining: number
+  /** Where to carry on from in our own RSVPs, or null when that was all of them. */
+  next: number | null
   rows: { name: string; email: string; outcome: string }[]
   saved: boolean
 }
@@ -1001,4 +1070,16 @@ export interface NotificationView {
   to: string
   read: boolean
   at: string
+}
+
+/** Who can get into Scouting and why, for whoever has to check. */
+export interface AccessReview {
+  people: { person: Mate; sees: string; why: string[]; can: string[]; lastSeen: string | null }[]
+  /** Changes worth a second look: access, settings, restrictions, deletions. Never who or what they were about. */
+  changes: { id: number; text: string; by: Mate; at: string }[]
+}
+export interface RetentionView {
+  settings: z.output<typeof retentionSetting>
+  /** What's past its time now. */
+  due: { closed: number; notes: number; checkins: number }
 }

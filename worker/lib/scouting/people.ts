@@ -1,4 +1,5 @@
 import { ApiError } from '../http.ts'
+import type { Commit } from './commit.ts'
 import { keepTotals } from './metrics.ts'
 
 // One person, one contacts row. Finding theirs, joining two that turn out to be the same person,
@@ -49,6 +50,50 @@ export function removeScouting(db: D1Database, contactId: number, gate = '1'): D
     run(`UPDATE content_items SET takedown_needed = 1 WHERE status = 'published' AND id IN (SELECT item_id FROM content_consents WHERE contact_id = ? AND status = 'given')`, contactId),
     run(`UPDATE content_consents SET status = 'withdrawn', person_name = 'Removed person ' || id, evidence = '', contact_id = NULL WHERE contact_id = ?`, contactId),
   ]
+}
+
+/** Delete one track and everything on it. The person stays in People, and so do their events. */
+export function deleteTrack(db: D1Database, commit: Commit, track: { id: number; profile_id: number; kind: string; version: number }, reason = ''): Commit {
+  return commit
+    .first('UPDATE scout_tracks SET version = version + 1 WHERE id = ? AND version = ?', [track.id, track.version], { entity: 'track', id: track.id, action: 'deleted', from: track.kind, reason })
+    .add(keepTotals(db, 'track_id', track.id, commit.gate))
+    .and(`DELETE FROM scout_tracks WHERE id = ? AND ${commit.gate}`, [track.id])
+    .and(`DELETE FROM scout_profiles WHERE id = ? AND do_not_contact = 0 AND NOT EXISTS (SELECT 1 FROM scout_tracks WHERE profile_id = ?) AND ${commit.gate}`, [track.profile_id, track.profile_id])
+}
+
+/** Where someone's name still turns up in what teammates typed, by place and number, never the words. */
+export async function mentionsOf(db: D1Database, name: string): Promise<{ where: string; id: number }[]> {
+  const places: [string, string, string, string?][] = [
+    ['Request', 'scout_requests', "title || ' ' || context"],
+    ['Request message', 'scout_request_messages', 'body'],
+    ['Announcement or team note', 'scout_posts', "title || ' ' || body"],
+    ['Objective', 'scout_objectives', "title || ' ' || detail"],
+    ['Task', 'scout_tasks', "title || ' ' || detail"],
+    ['Conversation', 'scout_conversations', 'body'],
+    ['Content', 'content_revisions', "title || ' ' || body", 'item_id'],
+  ]
+  const results = await db.batch<{ id: number }>(places.map(([, table, text, key = 'id']) => db.prepare(`SELECT DISTINCT ${key} AS id FROM ${table} WHERE instr(lower(${text}), lower(?)) > 0 LIMIT 20`).bind(name)))
+  return results.flatMap((result, index) => result.results.map((row) => ({ where: places[index][0], id: row.id })))
+}
+
+/** Scouting's side of "send me what you have". */
+export async function copyOf(db: D1Database, contactId: number): Promise<Record<string, unknown> | null> {
+  const mine = 'track_id IN (SELECT t.id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE p.contact_id = ?)'
+  const parts: [string, string][] = [
+    ['person', 'SELECT name, email, link, kind, created_at FROM contacts WHERE id = ?'],
+    ['profile', 'SELECT headline, project, profile_url, interests, do_not_contact, created_at FROM scout_profiles WHERE contact_id = ?'],
+    ['tracks', 'SELECT t.kind, t.stage, t.state, t.source, t.venture, t.support_needs, t.created_at FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE p.contact_id = ?'],
+    ['links', `SELECT label, url, created_at FROM scout_artifacts WHERE ${mine}`],
+    ['conversations', `SELECT kind, happened_on, body FROM scout_conversations WHERE ${mine} ORDER BY happened_on`],
+    ['nextSteps', `SELECT title, detail, due_on, done_at FROM scout_tasks WHERE ${mine}`],
+    ['opportunities', `SELECT * FROM scout_opportunities WHERE ${mine}`],
+    ['fit', `SELECT v.name AS profile, a.score / 100.0 AS score, a.assessed_at, k.label AS question, w.rating, w.evidence_url, w.evidence_note, w.observed_on FROM fit_assessments a JOIN fit_versions v ON v.id = a.fit_version_id LEFT JOIN fit_answers w ON w.assessment_id = a.id LEFT JOIN fit_criteria k ON k.id = w.criterion_id WHERE a.${mine}`],
+    ['events', 'SELECT e.title, e.date, a.invited_on, a.registered_on, a.response, a.attendance, a.evidence FROM event_participation a JOIN events e ON e.id = a.event_id WHERE a.contact_id = ?'],
+    ['publicationConsent', 'SELECT channel, status, evidence FROM content_consents WHERE contact_id = ?'],
+  ]
+  const results = await db.batch(parts.map(([, sql]) => db.prepare(sql).bind(contactId)))
+  if (!results[0].results.length) return null
+  return Object.fromEntries(parts.map(([name], index) => [name, results[index].results]))
 }
 
 /** Before a member is deleted: the scouting on every contact that is them, and the contacts Scouting tied to them. */

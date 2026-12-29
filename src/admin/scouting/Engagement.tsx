@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { ENGAGEMENT_LABELS, ENGAGEMENT_STATUSES, type CheckinSheet, type Engagement, type ImportResult } from '../../../shared/scouting'
+import { useEffect, useMemo, useState } from 'react'
+import { FIELDS, readExport, type ColumnMap, type Field } from '../../../shared/checkinFile'
+import { ENGAGEMENT_LABELS, ENGAGEMENT_STATUSES, PREVIEW_AT_ONCE, SAVE_AT_ONCE, type CheckinSheet, type Engagement, type ImportResult } from '../../../shared/scouting'
 import { Link } from 'react-router'
 import ui from '../admin.module.css'
 import { EngagementForm } from './forms'
@@ -138,34 +139,61 @@ function QrCode({ url, code }: { url: string; code: string }) {
   )
 }
 
+const FIELD_NAMES: Record<Field, string> = { name: 'Name', first: 'First name', last: 'Last name', email: 'Email', at: 'When', status: 'Going or not', id: 'Their ID in the file' }
+
 function Import({ path, onDone, onClose }: { path: string; onDone: () => void; onClose: () => void }) {
+  const { me, refresh } = useMe()
   const save = useSave()
-  const [source, setSource] = useState('google_form')
+  const [source, setSource] = useState<'google_form' | 'luma' | 'site'>('google_form')
   const [csv, setCsv] = useState('')
+  const [map, setMap] = useState<ColumnMap>(me.settings.attendance.google_form)
   const [result, setResult] = useState<ImportResult | null>(null)
-  const ready = source === 'site' || csv !== ''
+  const [done, setDone] = useState(0)
+  const file = useMemo(() => (source === 'site' || !csv ? null : readExport(csv, source, map)), [csv, source, map])
+  const tooMany = (file?.rows.length ?? 0) > 5000
+  const ready = source === 'site' || (file !== null && !file.problem && !tooMany)
   const run = (preview: boolean) =>
     save.run(async (key) => {
       let total: ImportResult | null = null
-      // A long list saves a part at a time. Rows already in are skipped, so stopping partway is safe.
-      for (let part = 0; ; part++) {
-        const { result: next } = await send<{ result: ImportResult }>('POST', `${path}/import`, { source, csv: source === 'site' ? '' : csv, preview }, `${key}${part}`)
-        total = total ? { ...next, matched: total.matched + next.matched, walkIns: total.walkIns + next.walkIns, unclear: total.unclear + next.unclear, already: total.already, rows: [...total.rows, ...next.rows] } : next
-        if (preview || next.remaining === 0) break
+      setDone(0)
+      // A few rows at a time. Ones already in are skipped, so stopping partway and starting again is safe.
+      const size = preview ? PREVIEW_AT_ONCE : SAVE_AT_ONCE
+      for (let start = 0, after: number | null = 0; ; start += size) {
+        const { result: next }: { result: ImportResult } = await send('POST', `${path}/import`, { source, preview, ...(source === 'site' ? { after: after ?? 0 } : { rows: file!.rows.slice(start, start + size) }) }, `${key}${start}`)
+        total = total ? { ...next, matched: total.matched + next.matched, walkIns: total.walkIns + next.walkIns, unclear: total.unclear + next.unclear, already: total.already + next.already, rows: [...total.rows, ...next.rows] } : next
+        after = next.next
+        setDone(start + size)
+        if (source === 'site' ? after === null : start + size >= file!.rows.length) break
       }
       setResult(total)
-      if (!preview) onDone()
+      if (preview) return
+      if (source !== 'site' && JSON.stringify(map) !== JSON.stringify(me.settings.attendance[source])) {
+        await send('PUT', '/attendance/columns', { ...me.settings.attendance, [source]: map })
+        refresh()
+      }
+      onDone()
     })
+  const pick = (next: typeof source) => { setSource(next); setResult(null); setCsv(''); if (next !== 'site') setMap(me.settings.attendance[next]) }
   return (
     <Drawer title="Import" kicker="Registrations and check-ins" onClose={onClose}>
-      <div className={styles.controls}><label>From<Pick label="From" value={source} onChange={(value) => { setSource(value); setResult(null); setCsv('') }} options={[['google_form', 'Check-in form answers (who came)'], ['luma', 'Luma guest list (who registered)'], ['site', 'RSVPs on our site (who registered)']]} /></label></div>
-      {source !== 'site' && <label>The CSV file<input type="file" accept=".csv,text/csv" onChange={(event) => { setResult(null); void event.target.files?.[0]?.text().then(setCsv) }} /></label>}
+      <div className={styles.controls}><label>From<Pick label="From" value={source} onChange={(value) => pick(value as typeof source)} options={[['google_form', 'Check-in form answers (who came)'], ['luma', 'Luma guest list (who registered)'], ['site', 'RSVPs on our site (who registered)']]} /></label></div>
+      {source !== 'site' && <label>The CSV file<input key={source} type="file" accept=".csv,text/csv" onChange={(event) => { setResult(null); void event.target.files?.[0]?.text().then(setCsv) }} /></label>}
       <Quiet>{source === 'google_form' ? 'In the form’s sheet: File, Download, CSV.' : source === 'luma' ? 'In Luma: the event’s guest list, Download as CSV. Registering doesn’t mark anyone as attended.' : 'Copies this event’s RSVPs in. They don’t mark anyone as attended.'}</Quiet>
-      <div className={styles.actions}><button type="button" className={ui.button} disabled={!ready || save.busy} onClick={() => void run(true)}>Preview</button><button type="button" className={ui.primary} disabled={!result || result.saved || save.busy} onClick={() => void run(false)}>{save.busy ? 'Working…' : 'Import'}</button></div>
-      <Problem>{save.error}</Problem>
+      {file && file.headings.length > 0 && (
+        <Panel title="Which column is which">
+          <div className={styles.controls}>
+            {FIELDS.map((field) => (
+              <label key={field}>{FIELD_NAMES[field]}<Pick label={FIELD_NAMES[field]} value={file.columns[field]} onChange={(value) => { setResult(null); setMap({ ...map, [field]: value }) }} options={[['', 'Not in this file'], ...[...new Set(file.headings.filter(Boolean))].map((name) => [name, name] as const)]} /></label>
+            ))}
+          </div>
+          <Quiet>{file.rows.length} {file.rows.length === 1 ? 'row' : 'rows'} to read{file.skipped.length > 0 && `, ${file.skipped.length} left out (${[...new Set(file.skipped.map((row) => row.reason.toLowerCase()))].join(', ')})`}. Your choices are remembered for next time.</Quiet>
+        </Panel>
+      )}
+      <Problem>{file?.problem || (tooMany && 'That’s more than 5,000 rows. Is it the right file?') || save.error}</Problem>
+      <div className={styles.actions}><button type="button" className={ui.button} disabled={!ready || save.busy} onClick={() => void run(true)}>Preview</button><button type="button" className={ui.primary} disabled={!result || result.saved || save.busy} onClick={() => void run(false)}>{save.busy ? (file ? `${Math.min(done, file.rows.length)} of ${file.rows.length}` : 'Working…') : 'Import'}</button></div>
       {result && (
         <Panel title={result.saved ? 'Imported' : 'What this would do'}>
-          <Stats items={[{ label: 'Matched to people', value: result.matched }, { label: 'Not in People yet', value: result.walkIns }, { label: 'Needs a decision', value: result.unclear }, { label: 'Already in', value: result.already }, { label: 'Skipped', value: result.skipped }]} />
+          <Stats items={[{ label: 'Matched to people', value: result.matched }, { label: 'Not in People yet', value: result.walkIns }, { label: 'Needs a decision', value: result.unclear }, { label: 'Already in', value: result.already }, { label: 'Left out', value: file?.skipped.length ?? 0 }]} />
           <ul className={styles.rows}>{result.rows.slice(0, 200).map((row, index) => <li key={index}><span className={styles.grow}>{row.name || row.email}<span className={styles.sub}>{row.name && row.email}</span></span><span className={ui.dim}>{row.outcome}</span></li>)}</ul>
         </Panel>
       )}

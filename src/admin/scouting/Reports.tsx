@@ -32,6 +32,7 @@ export function ReportPanel({ schedules, reload }: { schedules: ReportScheduleVi
             <State tone={item.enabled ? 'good' : 'none'}>{item.enabled ? 'On' : 'Paused'}</State>
             <button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setOpen({ path: `/reports/preview?kind=${item.kind}` })}>Preview</button>
             {me.can.manage_reports && <button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setEditing(item)}>Delivery settings</button>}
+            {me.can.manage_reports && <TestSend kind={item.kind} />}
           </li>
         ))}
         {schedules.flatMap((item) =>
@@ -57,6 +58,12 @@ export function ReportPanel({ schedules, reload }: { schedules: ReportScheduleVi
   )
 }
 
+/** The report as it would look now, to whoever presses it and nobody else. */
+function TestSend({ kind }: { kind: ReportKind }) {
+  const toast = useToast()
+  return <Act work={(key) => send<{ to: string; sent: boolean }>('POST', '/reports/test', { kind, edition: 'scouts' }, key).then((reply) => toast(reply.sent ? `Sent to ${reply.to}` : { text: 'Written, but not sent: this copy of the site has no email key.', tone: 'info' }))}>Send me a test</Act>
+}
+
 function Reader({ path, onClose }: { path: string; onClose: () => void }) {
   const { me } = useMe()
   const [edition, setEdition] = useState<'scouts' | 'board'>(me.role === 'board' ? 'board' : 'scouts')
@@ -72,6 +79,7 @@ function Reader({ path, onClose }: { path: string; onClose: () => void }) {
 }
 
 function Schedule({ item, onDone, onClose }: { item: ReportScheduleView; onDone: () => void; onClose: () => void }) {
+  const { me } = useMe()
   const save = useSave()
   const toast = useToast()
   const [values, setValues] = useState(() => ({ enabled: item.enabled, weekday: item.weekday, monthDay: item.monthDay, localHour: item.localHour, nextNote: item.nextNote, recipients: item.recipients.map(({ email, edition }) => ({ email, edition })) }))
@@ -90,7 +98,7 @@ function Schedule({ item, onDone, onClose }: { item: ReportScheduleView; onDone:
       busy={save.busy}
       error={save.error}
       onClose={onClose}
-      note="Being on the list gives nobody access to any record."
+      note={`${values.recipients.length} ${values.recipients.length === 1 ? 'person gets' : 'people get'} it. Being on the list gives nobody access to any record. Up to ${me.settings.reports.dailyEmails} report emails go out a day; the rest follow the next day.`}
       onSubmit={() => void save.run((key) => send('PUT', `/reports/schedules/${item.kind}`, { ...values, version: item.version }, key)).then((ok) => { if (ok) { toast('Saved'); onDone(); onClose() } })}
     >
       <label className={styles.check}><input type="checkbox" checked={values.enabled} onChange={(event) => set({ enabled: event.target.checked })} /><span>Send it automatically<small>If its time has already passed today, the first one goes next time.</small></span></label>

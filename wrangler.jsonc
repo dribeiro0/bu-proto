@@ -45,10 +45,11 @@
     }
   ],
 
-  // Daily at 09:17 UTC (4–5 AM in Boston): import upcoming hackathons from MLH and Devpost into
-  // the portal's review queue, and draft follow-ups for asks nobody has answered.
-  // Hourly, five past: Scouting's reports and reminders, and only those (worker/lib/scouting/jobs.ts).
-  "triggers": { "crons": ["17 9 * * *", "5 * * * *"] },
+  // One trigger for everything, since the free plan has five for the whole account (worker/index.ts).
+  // At 09:17 UTC (4–5 AM in Boston): import upcoming hackathons from MLH and Devpost into the
+  // portal's review queue, and draft follow-ups for asks nobody has answered.
+  // Every other hour: Scouting's reports and reminders, and only those (worker/lib/scouting/jobs.ts).
+  "triggers": { "crons": ["17 * * * *"] },
 
   // Branch previews (`wrangler preview`, run by Workers Builds on every non-main push). They get
   // their own database, so a preview never reads or writes production. Its tables come from the

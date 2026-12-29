@@ -99,6 +99,11 @@ export function useScoutingOpen(): boolean {
   const me = data ?? remembered
   return Boolean(me && (me.role || me.reviewer || me.publisher || me.checkin))
 }
+/** Whether this person may add someone to Scouting: decides if People offers it. */
+export function useCanScout(): boolean {
+  const { data } = useApi<ScoutingMe>(`${ROOT}/me`)
+  return ['scout', 'head', 'admin'].includes((data ?? remembered)?.role ?? '')
+}
 
 /** Filters and open drawers live in the address, so a view can be linked and Back works. */
 export function useParams() {

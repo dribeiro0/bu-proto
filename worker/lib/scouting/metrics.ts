@@ -1,10 +1,12 @@
 import { METRICS, type Metric } from '../../../shared/scouting.ts'
+import { kept } from './cache.ts'
 
 // What each number counts, written once. Every total in Scouting (cards, scouts, reports) and what
 // erasing someone leaves behind reads these, so they can't drift apart.
 //
 // Each query gives one row per thing that happened: the Boston day, whose number it is, and the
-// unit counted once however many rows it has.
+// unit counted once however many rows it has. Each reads only the days it's asked about (events first,
+// then who was at them), because the free plan's day has a limit on rows read.
 
 const PERSON = 'LEFT JOIN scout_tracks t ON t.id = x.track_id LEFT JOIN scout_profiles p ON p.id = t.profile_id'
 
@@ -13,21 +15,25 @@ const EVENTS: Record<Metric, string> = {
     FROM scout_history x ${PERSON} WHERE x.entity = 'track' AND x.action = 'created' AND x.to_value = 'builder'`,
   // One per person (or campus relationship), scout and day. Private notes don't count, nor does a corrected version.
   conversations: `SELECT x.happened_on AS day, x.created_by AS scout,
-      COALESCE('p' || p.contact_id, 'c' || x.campus_id) || '|' || x.happened_on || '|' || lower(x.created_by) AS unit, x.track_id, p.contact_id, x.campus_id
+      COALESCE('p' || t.profile_id, 'c' || x.campus_id) || '|' || x.happened_on || '|' || lower(x.created_by) AS unit, x.track_id, p.contact_id, x.campus_id
     FROM scout_conversations x ${PERSON} WHERE x.kind <> 'note' AND NOT EXISTS (SELECT 1 FROM scout_conversations n WHERE n.supersedes_id = x.id)`,
   event_invitations: `SELECT invited_on AS day, invited_by AS scout, id AS unit, NULL AS track_id, contact_id FROM event_participation WHERE invited_on IS NOT NULL`,
   connections_made: `SELECT x.connected_on AS day, x.credited_email AS scout, x.id AS unit, x.track_id, p.contact_id
     FROM scout_opportunities x ${PERSON} WHERE x.status = 'connected'`,
   verified_attendance: `SELECT e.date AS day, a.credited_email AS scout, a.id AS unit, NULL AS track_id, a.contact_id
-    FROM event_participation a JOIN events e ON e.id = a.event_id WHERE a.attendance = 'attended' AND a.contact_id IS NOT NULL`,
+    FROM events e CROSS JOIN event_participation a ON a.event_id = e.id WHERE a.attendance = 'attended' AND a.contact_id IS NOT NULL`,
   returning_participants: `SELECT e.date AS day, a.credited_email AS scout, a.contact_id AS unit, NULL AS track_id, a.contact_id
-    FROM event_participation a JOIN events e ON e.id = a.event_id WHERE a.attendance = 'attended' AND a.contact_id IS NOT NULL
+    FROM events e CROSS JOIN event_participation a ON a.event_id = e.id WHERE a.attendance = 'attended' AND a.contact_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM event_participation b JOIN events f ON f.id = b.event_id WHERE b.contact_id = a.contact_id AND b.attendance = 'attended' AND f.date < e.date)`,
   campus_connected: `SELECT occurred_on AS day, credited_email AS scout, entity_id AS unit, NULL AS track_id, NULL AS contact_id
     FROM scout_history WHERE entity = 'campus' AND action = 'stage' AND to_value = 'connected'`,
   content_published: `SELECT occurred_on AS day, credited_email AS scout, entity_id AS unit, NULL AS track_id, NULL AS contact_id
     FROM scout_history WHERE entity = 'content' AND action = 'published'`,
 }
+
+/** A unit that can only ever be one scout's, so the team's number is the scouts' added up, without counting twice over. */
+const ONE_SCOUT = new Set<Metric>(['builders_discovered', 'conversations', 'event_invitations', 'connections_made', 'verified_attendance'])
+const SHARED = METRICS.filter((metric) => !ONE_SCOUT.has(metric))
 
 export type Counts = Record<Metric, number>
 const zero = (): Counts => Object.fromEntries(METRICS.map((metric) => [metric, 0])) as Counts
@@ -40,9 +46,15 @@ export interface Tally {
 
 /** Every metric between two days, for the team and for each scout. `month` adds back what erasure took out of it. */
 export async function tally(db: D1Database, from: string, to: string, month?: string): Promise<Tally> {
+  const saved = await kept(db, `tally:${from}:${to}:${month ?? ''}`, () => count(db, from, to, month))
+  const scouts = new Map(Object.entries(saved.scouts))
+  return { team: saved.team, scouts, of: (email) => scouts.get(email.toLowerCase()) ?? zero() }
+}
+
+async function count(db: D1Database, from: string, to: string, month?: string): Promise<{ team: Counts; scouts: Record<string, Counts> }> {
   const results = await db.batch<{ scout: string | null; n: number }>([
     ...METRICS.map((metric) => db.prepare(`SELECT lower(scout) AS scout, COUNT(DISTINCT unit) AS n FROM (${EVENTS[metric]}) WHERE day BETWEEN ? AND ? GROUP BY lower(scout)`).bind(from, to)),
-    ...METRICS.map((metric) => db.prepare(`SELECT NULL AS scout, COUNT(DISTINCT unit) AS n FROM (${EVENTS[metric]}) WHERE day BETWEEN ? AND ?`).bind(from, to)),
+    ...SHARED.map((metric) => db.prepare(`SELECT NULL AS scout, COUNT(DISTINCT unit) AS n FROM (${EVENTS[metric]}) WHERE day BETWEEN ? AND ?`).bind(from, to)),
   ])
   const team = zero()
   const scouts = new Map<string, Counts>()
@@ -52,7 +64,12 @@ export async function tally(db: D1Database, from: string, to: string, month?: st
     scouts.set(email, counts)
   }
   METRICS.forEach((metric, index) => {
-    for (const row of results[index].results) if (row.scout) add(row.scout, metric, row.n)
+    for (const row of results[index].results) {
+      if (row.scout) add(row.scout, metric, row.n)
+      if (ONE_SCOUT.has(metric)) team[metric] += row.n
+    }
+  })
+  SHARED.forEach((metric, index) => {
     team[metric] = results[METRICS.length + index].results[0]?.n ?? 0
   })
   if (month) {
@@ -62,7 +79,7 @@ export async function tally(db: D1Database, from: string, to: string, month?: st
       if (row.scout) add(row.scout, row.metric, row.amount)
     }
   }
-  return { team, scouts, of: (email) => scouts.get(email.toLowerCase()) ?? zero() }
+  return { team, scouts: Object.fromEntries(scouts) }
 }
 
 /**

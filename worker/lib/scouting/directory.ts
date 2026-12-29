@@ -1,6 +1,6 @@
 import type { GeneralSettings, PersonRecord, PersonRow, TrackDetail, TrackKind } from '../../../shared/scouting.ts'
 import { inList, matchesQuery } from '../people.ts'
-import { detailSql, notFound, summarySql, mineSql } from './access.ts'
+import { detailSql, notFound, summarySql, mineListSql } from './access.ts'
 import type { Scouting } from './context.ts'
 import { fitSummaries } from './fitData.ts'
 import { toMeter } from './fit.ts'
@@ -57,6 +57,14 @@ export interface ListQuery {
 }
 
 const PAGE = 50
+const BY_NAME = new Intl.Collator('en', { sensitivity: 'base' })
+
+/** What the list filters and sorts by: enough to pick the page's fifty without reading the rest of everyone's record. */
+type LightRow = Pick<ListRow, 'id' | 'name' | 'headline' | 'project' | 'email' | 'profile_url' | 'member_id' | 'owner_email' | 'stage' | 'state' | 'source' | 'detail'> & { fit_score: number | null; task_due: string | null }
+
+const TASK = `(SELECT id FROM scout_tasks WHERE track_id = t.id AND done_at IS NULL ORDER BY due_on IS NULL, due_on, id LIMIT 1)`
+const FIT = `(SELECT MAX(x.id) FROM fit_assessments x JOIN fit_versions y ON y.id = x.fit_version_id
+  WHERE x.track_id = t.id AND y.profile_key = ?1 AND (y.owner_email IS NULL OR y.owner_email = ?2))`
 
 /**
  * Rows the viewer may know about, each with private parts only where they look after the person.
@@ -64,31 +72,21 @@ const PAGE = 50
  * filtering can't be used to guess at the rest.
  */
 export async function listTracks({ db, access, team }: Scouting, query: ListQuery, page: number): Promise<{ items: PersonRow[]; total: number; sources: string[]; nextPage: number | null }> {
+  // The fit and the next step cost several more rows a person, so they're only looked up for everyone when the list goes by them.
+  const byFit = query.sort === 'fit' || query.evidence !== ''
   const { results } = await db
     .prepare(
-      `SELECT t.id, p.contact_id, t.kind, c.name, c.email, c.member_id, p.headline, p.project, p.profile_url, t.stage, t.state, t.archived_at, t.visibility, t.owner_email, t.source,
-         ${detailSql(access)} AS detail,
-         (SELECT COUNT(*) FROM event_participation a WHERE a.contact_id = p.contact_id AND a.attendance = 'attended') AS attended,
-         (SELECT COUNT(*) FROM scout_opportunities o WHERE o.track_id = t.id AND o.status NOT IN ('connected', 'closed')) AS open_opportunities,
-         (SELECT COUNT(*) FROM scout_opportunities o WHERE o.track_id = t.id AND o.status = 'connected') AS connected,
-         k.id AS task_id, k.title AS task_title, k.due_on AS task_due,
-         u.id AS other_id, u.kind AS other_kind, u.stage AS other_stage, u.state AS other_state,
-         f.id AS fit_id, f.score AS fit_score, f.low AS fit_low, f.high AS fit_high, f.coverage AS fit_coverage, v.status AS fit_status
-       FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id
-       LEFT JOIN scout_tasks k ON k.id = (SELECT id FROM scout_tasks WHERE track_id = t.id AND done_at IS NULL ORDER BY due_on IS NULL, due_on, id LIMIT 1)
-       LEFT JOIN scout_tracks u ON u.profile_id = p.id AND u.id <> t.id AND u.archived_at IS NULL AND ${summarySql(access, 'u')}
-       LEFT JOIN fit_assessments f ON f.id = (SELECT MAX(x.id) FROM fit_assessments x JOIN fit_versions y ON y.id = x.fit_version_id
-         WHERE x.track_id = t.id AND y.profile_key = ? AND (y.owner_email IS NULL OR y.owner_email = ?))
-       LEFT JOIN fit_versions v ON v.id = f.fit_version_id
-       WHERE t.kind = ? AND ${summarySql(access)} AND ${query.mine ? mineSql(access) : '1'} AND (t.archived_at IS NOT NULL) = ?
-       ORDER BY c.name COLLATE NOCASE, t.id`,
+      `SELECT t.id, c.name, c.email, c.member_id, p.headline, p.project, p.profile_url, t.stage, t.state, t.owner_email, t.source, ${detailSql(access)} AS detail,
+         ${byFit ? `(SELECT score FROM fit_assessments WHERE id = ${FIT})` : 'CASE WHEN ?1 = ?2 THEN NULL END'} AS fit_score, ${query.sort === 'due' ? `(SELECT due_on FROM scout_tasks WHERE id = ${TASK})` : 'NULL'} AS task_due
+       FROM scout_tracks t ${query.mine ? '' : 'NOT INDEXED'} JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id
+       WHERE t.kind = ?3 AND ${summarySql(access)} AND ${query.mine ? mineListSql(access) : '1'} AND (t.archived_at IS NOT NULL) = ?4`,
     )
     .bind(query.profile, access.email, query.kind, query.archived ? 1 : 0)
-    .all<ListRow>()
+    .all<LightRow>()
 
   const sources = [...new Set(results.filter((row) => row.detail && row.source).map((row) => row.source))].sort()
-  const contactInfo = (row: ListRow) => Boolean(row.email || row.profile_url)
-  const owner = (row: ListRow) => team.maybe(row.owner_email)?.name ?? ''
+  const contactInfo = (row: Pick<ListRow, 'email' | 'profile_url'>) => Boolean(row.email || row.profile_url)
+  const owner = (row: LightRow) => team.maybe(row.owner_email)?.name ?? ''
   const rows = results.filter((row) => {
     const searched = [row.name, row.headline, row.project, owner(row), ...(row.detail ? [row.source, row.email, row.profile_url] : [])]
     if (query.q && !matchesQuery(searched, query.q)) return false
@@ -103,17 +101,42 @@ export async function listTracks({ db, access, team }: Scouting, query: ListQuer
     return true
   })
   const last = '\uffff'
+  // Sorted here: the database counts every row it sorts as one more read.
+  rows.sort((a, b) => BY_NAME.compare(a.name, b.name) || a.id - b.id)
   // Someone unassessed, or whose score this viewer can't open, sorts last and never by a hidden number.
-  const fit = (row: ListRow) => (row.detail && row.fit_score !== null ? row.fit_score : -1)
+  const fit = (row: LightRow) => (row.detail && row.fit_score !== null ? row.fit_score : -1)
   if (query.sort === 'owner') rows.sort((a, b) => (owner(a) || last).localeCompare(owner(b) || last))
   if (query.sort === 'fit') rows.sort((a, b) => fit(b) - fit(a))
   if (query.sort === 'due') rows.sort((a, b) => ((a.detail && a.task_due) || last).localeCompare((b.detail && b.task_due) || last))
+
+  const wanted = rows.slice(page * PAGE, (page + 1) * PAGE).map((row) => row.id)
+  // The ids are our own numbers, from the query above.
+  const { results: full } = await db
+    .prepare(
+      `SELECT t.id, p.contact_id, t.kind, c.name, c.email, c.member_id, p.headline, p.project, p.profile_url, t.stage, t.state, t.archived_at, t.visibility, t.owner_email, t.source,
+         ${detailSql(access)} AS detail,
+         (SELECT COUNT(*) FROM event_participation a WHERE a.contact_id = p.contact_id AND a.attendance = 'attended') AS attended,
+         (SELECT COUNT(*) FROM scout_opportunities o WHERE o.track_id = t.id AND o.status NOT IN ('connected', 'closed')) AS open_opportunities,
+         (SELECT COUNT(*) FROM scout_opportunities o WHERE o.track_id = t.id AND o.status = 'connected') AS connected,
+         k.id AS task_id, k.title AS task_title, k.due_on AS task_due,
+         u.id AS other_id, u.kind AS other_kind, u.stage AS other_stage, u.state AS other_state,
+         f.id AS fit_id, f.score AS fit_score, f.low AS fit_low, f.high AS fit_high, f.coverage AS fit_coverage, v.status AS fit_status
+       FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id
+       LEFT JOIN scout_tasks k ON k.id = ${TASK}
+       LEFT JOIN scout_tracks u ON u.profile_id = p.id AND u.id <> t.id AND u.archived_at IS NULL AND ${summarySql(access, 'u')}
+       LEFT JOIN fit_assessments f ON f.id = ${FIT}
+       LEFT JOIN fit_versions v ON v.id = f.fit_version_id
+       WHERE t.id IN (${wanted.join(', ') || 'NULL'}) AND ${summarySql(access)}`,
+    )
+    .bind(query.profile, access.email)
+    .all<ListRow>()
+  const byId = new Map(full.map((row) => [row.id, row]))
 
   return {
     total: rows.length,
     sources,
     nextPage: rows.length > (page + 1) * PAGE ? page + 1 : null,
-    items: rows.slice(page * PAGE, (page + 1) * PAGE).map((row) => ({
+    items: wanted.flatMap((id) => byId.get(id) ?? []).map((row) => ({
       personId: row.contact_id,
       trackId: row.id,
       kind: row.kind,

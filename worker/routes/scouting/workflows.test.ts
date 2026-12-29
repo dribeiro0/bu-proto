@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { SCOUTING_CRON, hourly } from '../../lib/scouting/jobs.ts'
+import { readExport } from '../../../shared/checkinFile.ts'
+import { hourly } from '../../lib/scouting/jobs.ts'
 import { duePeriod } from '../../lib/scouting/reports.ts'
 import { scoreOf } from '../../lib/scouting/fit.ts'
 import { day, month, ok, person, scoutingTeam, today } from '../../test/scouting.ts'
@@ -29,7 +30,7 @@ test('the check-in form and Luma land on one row per person, however often they�
   ok(await community.put(`/events/${night}/checkin`, { formUrl: 'https://forms.gle/x' }))
   const luma = 'api_id,name,email,approval_status,created_at\ng1,Maya B,maya@bu.edu,approved,2026-12-01T12:00:00Z\ng2,Sam Ito,sam@bu.edu,approved,2026-12-01T12:00:00Z\n'
   const form = 'Timestamp,Full name,Email address\n12/10/2026 18:04:12,Maya B,maya@bu.edu\n12/10/2026 18:05:12,Sam Ito,sam@bu.edu\n12/12/2026 18:05:12,Late Lee,lee@bu.edu\n'
-  const send = (source: string, csv: string, preview = false) => community.post(`/events/${night}/import`, { source, csv, preview })
+  const send = (source: string, csv: string, preview = false) => community.post(`/events/${night}/import`, { source, preview, rows: readExport(csv, source as 'luma').rows })
   assert.equal(ok(await send('luma', luma, true)).result.matched, 1)
   assert.equal(count('SELECT COUNT(*) FROM event_participation'), 0)
   ok(await send('luma', luma))
@@ -48,6 +49,23 @@ test('the check-in form and Luma land on one row per person, however often they�
   assert.equal(count('SELECT COUNT(*) FROM event_participation'), 1)
   assert.ok(sam)
   exec("UPDATE contacts SET email = NULL WHERE email = 'maya@bu.edu'")
+})
+
+test('our own RSVPs come in a page at a time, and the chosen columns are remembered', async () => {
+  const { community, ana, event, raw, count } = await scoutingTeam()
+  const night = event('Night 1', day(-1))
+  ok(await community.put(`/events/${night}/checkin`, {}))
+  for (let n = 0; n < 45; n++) raw.prepare('INSERT INTO rsvps (event_id, name, email) VALUES (?, ?, ?)').run(night, `Guest ${n}`, `g${n}@bu.edu`)
+  let after: number | null = 0
+  let calls = 0
+  for (; after !== null; calls++) after = ok(await community.post(`/events/${night}/import`, { source: 'site', preview: false, after })).result.next
+  assert.equal(calls, 3)
+  assert.equal(count('SELECT COUNT(*) FROM event_participation WHERE registered_on IS NOT NULL'), 45)
+  assert.equal((await ana.put('/attendance/columns', { luma: { email: 'Mail' } })).status, 403)
+  ok(await community.put('/attendance/columns', { luma: { email: 'Mail' } }), 204)
+  assert.equal(ok(await community.get('/me')).settings.attendance.luma.email, 'Mail')
+  const many = Array.from({ length: 21 }, (_, n) => ({ externalId: `x${n}`, name: 'A', email: '', at: '2026-12-10 12:00:00' }))
+  assert.equal((await community.post(`/events/${night}/import`, { source: 'luma', preview: false, rows: many })).status, 400)
 })
 
 test('two records of one person can’t both be on an event', async () => {
@@ -244,8 +262,8 @@ test('uploads are off without a private bucket; with one, files are checked and 
 
 // ---- Reports and jobs -----------------------------------------------------------------------------------
 
-test('each Cron Trigger runs its own jobs and not the other’s', async () => {
-  assert.match(readFileSync('wrangler.jsonc', 'utf8'), new RegExp(`"crons": \\["17 9 \\* \\* \\*", "${SCOUTING_CRON.replaceAll('*', '\\*')}"\\]`))
+test('one trigger: the daily imports get their hour, Scouting gets the others, and never both', async () => {
+  assert.match(readFileSync('wrangler.jsonc', 'utf8'), /"crons": \["17 \* \* \* \*"\]/)
   const { cron, raw } = await scoutingTeam()
   const seen: string[] = []
   const prepare = raw.prepare.bind(raw)
@@ -254,11 +272,11 @@ test('each Cron Trigger runs its own jobs and not the other’s', async () => {
   let calls = 0
   globalThis.fetch = (async () => (calls++, new Response('', { status: 500 }))) as typeof fetch
   try {
-    await cron(SCOUTING_CRON)
+    await cron('2027-01-04T15:17:00Z')
     assert.equal(calls, 0)
     assert.ok(seen.some((sql) => sql.includes('report_schedules')) && !seen.some((sql) => /hackathon|FROM asks/.test(sql)))
     seen.length = 0
-    await cron('17 9 * * *')
+    await cron('2027-01-04T09:17:00Z')
     assert.ok(calls > 0)
     assert.ok(!seen.some((sql) => /report_|scout_/.test(sql)))
   } finally {
@@ -370,7 +388,7 @@ test('deleting someone for good is an admin’s, takes everything private, and k
   const cards = async () => ok(await head.get(`/targets?month=${month}`)).items.map((card: { actual: number }) => card.actual)
   const before = await cards()
   assert.equal((await admin.post(`/people/${maya.id}/erase`, { confirmName: 'Maya' })).status, 409)
-  ok(await admin.post(`/people/${maya.id}/erase`, { confirmName: 'Maya B' }), 204)
+  ok(await admin.post(`/people/${maya.id}/erase`, { confirmName: 'Maya B' }))
   assert.deepEqual(await cards(), before)
   for (const table of ['contacts', 'scout_profiles', 'scout_tracks', 'scout_conversations', 'event_participation']) assert.equal(count(`SELECT COUNT(*) FROM ${table}`), 0, table)
 })

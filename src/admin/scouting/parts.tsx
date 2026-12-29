@@ -4,7 +4,7 @@ import ui from '../admin.module.css'
 import { Field, type ControlProps } from '../components/Field'
 import { FormDialog } from '../components/FormDialog'
 import { CloseIcon } from '../components/icons'
-import { PersonPicker, type PickedPerson } from '../components/PersonPicker'
+import { PersonPicker, type PickedPerson, type PickerSource } from '../components/PersonPicker'
 import { SegmentGroup } from '../components/SegmentGroup'
 import { useToast } from '../lib/toast'
 import { useSave } from './lib'
@@ -257,7 +257,7 @@ export function Act({ children, work, done, primary, disabled, title }: { childr
 }
 
 /** Search People and pick someone. Hands back who, or null when it's cleared. */
-export function Chooser({ control, onPick }: { control: object; onPick: (person: PickedPerson | null) => void }) {
-  const [person, setPerson] = useState<PickedPerson | null>(null)
-  return <PersonPicker {...control} value={person} onChange={(next) => { setPerson(next); onPick(next) }} />
+export function Chooser({ control, onPick, source, initial = null }: { control: object; onPick: (person: PickedPerson | null) => void; source?: PickerSource; initial?: PickedPerson | null }) {
+  const [person, setPerson] = useState<PickedPerson | null>(initial)
+  return <PersonPicker {...control} source={source} value={person} onChange={(next) => { setPerson(next); onPick(next) }} />
 }

@@ -12,6 +12,7 @@ import { MakeIntro } from '../components/MakeIntro'
 import { PlusIcon } from '../components/icons'
 import { PageHeader } from '../components/PageHeader'
 import { useGated } from '../lib/access'
+import { useCanScout } from '../scouting/lib'
 import { useToast } from '../lib/toast'
 import styles from './crm/crm.module.css'
 import { formatAt, initials, isoOf, KIND_TONE, teammate } from './crm/format'
@@ -88,6 +89,7 @@ function Detail({ person, reload }: { person: PersonDetail; reload: () => void }
     }
   }
 
+  const scout = useCanScout()
   // An intro goes from a student (a member or a lead) to a contact.
   const isStudent = person.kind === 'member' || person.kind === 'lead'
   const rsvps = member?.rsvps ?? []
@@ -107,6 +109,11 @@ function Detail({ person, reload }: { person: PersonDetail; reload: () => void }
             <button type="button" className={ui.button} onClick={() => setDialog('intro')}>
               Make intro
             </button>
+            {scout && (
+              <Link className={ui.button} to="/admin/scouting/directory" state={{ add: { key: person.key, name: person.name, detail: PERSON_KIND_LABELS[person.kind] } }}>
+                Add to Scouting
+              </Link>
+            )}
             <button type="button" className={ui.primary} onClick={() => setDialog('log')}>
               <PlusIcon /> Log interaction
             </button>
