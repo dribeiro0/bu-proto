@@ -166,14 +166,15 @@ async function sheet(ctx: Scouting, eventId: number): Promise<CheckinSheet> {
   const [state, helpers, rows, unclear, back] = await db.batch([
     db.prepare('SELECT * FROM event_checkins WHERE event_id = ?').bind(eventId),
     db.prepare('SELECT email FROM event_checkin_helpers WHERE event_id = ? ORDER BY email').bind(eventId),
-    db.prepare(`${engagementSelect(access)} WHERE a.event_id = ? AND a.invite_private = 0 ORDER BY COALESCE(c.name, a.walk_in_label) COLLATE NOCASE`).bind(eventId),
+    db.prepare(`${engagementSelect(access)} WHERE a.event_id = ? AND (a.invite_private = 0 OR a.registered_on IS NOT NULL OR a.attendance <> '') ORDER BY COALESCE(c.name, a.walk_in_label) COLLATE NOCASE`).bind(eventId),
     db.prepare(`SELECT id, name, email, kind, occurred_at FROM event_import_rows WHERE event_id = ? AND status = 'unclear' ORDER BY id`).bind(eventId),
     db
       .prepare(`SELECT COUNT(DISTINCT a.contact_id) AS n FROM event_participation a JOIN event_participation b ON b.contact_id = a.contact_id AND b.event_id <> a.event_id AND b.attendance = 'attended' JOIN events f ON f.id = b.event_id WHERE a.event_id = ? AND a.attendance = 'attended' AND f.date < ?`)
       .bind(eventId, event.date),
   ])
   const row = state.results[0] as { status: string; code: string; form_url: string; headcount: number | null; version: number; erased_attended: number } | undefined
-  const people = (rows.results as unknown as EngagementRow[]).map(toEngagement(access))
+  // A helper needs to know who's here, not what a scout wrote about how they know.
+  const people = (rows.results as unknown as EngagementRow[]).map(toEngagement(access)).map((entry) => (ctx.access.checkin ? entry : { ...entry, evidence: null }))
   const count = (test: (entry: CheckinSheet['rows'][number]) => boolean) => people.filter(test).length
   return {
     event,

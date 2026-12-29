@@ -13,7 +13,7 @@ const EVENTS: Record<Metric, string> = {
     FROM scout_history x ${PERSON} WHERE x.entity = 'track' AND x.action = 'created' AND x.to_value = 'builder'`,
   // One per person (or campus relationship), scout and day. Private notes don't count, nor does a corrected version.
   conversations: `SELECT x.happened_on AS day, x.created_by AS scout,
-      COALESCE('p' || p.contact_id, 'c' || x.campus_id) || '|' || x.happened_on || '|' || lower(x.created_by) AS unit, x.track_id, p.contact_id
+      COALESCE('p' || p.contact_id, 'c' || x.campus_id) || '|' || x.happened_on || '|' || lower(x.created_by) AS unit, x.track_id, p.contact_id, x.campus_id
     FROM scout_conversations x ${PERSON} WHERE x.kind <> 'note' AND NOT EXISTS (SELECT 1 FROM scout_conversations n WHERE n.supersedes_id = x.id)`,
   event_invitations: `SELECT invited_on AS day, invited_by AS scout, id AS unit, NULL AS track_id, contact_id FROM event_participation WHERE invited_on IS NOT NULL`,
   connections_made: `SELECT x.connected_on AS day, x.credited_email AS scout, x.id AS unit, x.track_id, p.contact_id
@@ -69,9 +69,9 @@ export async function tally(db: D1Database, from: string, to: string, month?: st
  * Statements that keep past totals when someone (or one track) is deleted: only the numbers they
  * added, by month and scout, with nothing that points back to them. Run before the delete.
  */
-export function keepTotals(db: D1Database, column: 'contact_id' | 'track_id', id: number, gate = '1'): D1PreparedStatement[] {
+export function keepTotals(db: D1Database, column: 'contact_id' | 'track_id' | 'campus_id', id: number, gate = '1'): D1PreparedStatement[] {
   // Deleting one track leaves the person's events alone.
-  const metrics = column === 'track_id' ? (['builders_discovered', 'conversations', 'connections_made'] as const) : METRICS.filter((metric) => metric !== 'campus_connected' && metric !== 'content_published')
+  const metrics = column === 'campus_id' ? (['conversations'] as const) : column === 'track_id' ? (['builders_discovered', 'conversations', 'connections_made'] as const) : METRICS.filter((metric) => metric !== 'campus_connected' && metric !== 'content_published')
   return metrics.map((metric) =>
     db
       .prepare(

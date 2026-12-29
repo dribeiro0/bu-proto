@@ -29,7 +29,7 @@ export function ReportPanel({ schedules, reload }: { schedules: ReportScheduleVi
               {NAMES[item.kind]}
               <span className={styles.sub}>{item.kind === 'weekly' ? `${DAYS[item.weekday ?? 1]}s` : `Day ${item.monthDay} of the month`} at {hour(item.localHour)}, Boston time · {item.recipientCount} on the list</span>
             </div>
-            <State tone={item.enabled ? 'live' : undefined}>{item.enabled ? 'On' : 'Paused'}</State>
+            <State tone={item.enabled ? 'good' : 'none'}>{item.enabled ? 'On' : 'Paused'}</State>
             <button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setOpen({ path: `/reports/preview?kind=${item.kind}` })}>Preview</button>
             {me.can.manage_reports && <button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setEditing(item)}>Delivery settings</button>}
           </li>
@@ -41,7 +41,7 @@ export function ReportPanel({ schedules, reload }: { schedules: ReportScheduleVi
                 {NAMES[item.kind]}, {dayText(run.from)} to {dayText(run.to)}{run.revision > 1 && ', corrected'}
                 {me.can.manage_reports && <span className={styles.sub}>{[run.delivered && `${run.delivered} accepted by the email service`, run.logged && `${run.logged} logged, not sent (no email key here)`, run.pending && `${run.pending} waiting`, run.failed && `${run.failed} failed`].filter(Boolean).join(' · ') || 'No emails'}</span>}
               </div>
-              <State tone={run.status === 'sent' ? 'live' : run.status === 'sending' || run.status === 'building' ? undefined : 'sample'}>{RUN[run.status] ?? run.status}</State>
+              <State tone={run.status === 'sent' ? 'good' : run.status === 'sending' || run.status === 'building' ? 'next' : 'bad'}>{RUN[run.status] ?? run.status}</State>
               <button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setOpen({ path: `/reports/runs/${run.id}?` })}>Read</button>
               {me.can.manage_reports && run.failed > 0 && <Act done="Trying again" work={(key) => send('POST', `/reports/runs/${run.id}/retry`, {}, key).then(reload)}>Retry failed</Act>}
               {me.can.manage_reports && ['sent', 'partial', 'failed'].includes(run.status) && <button type="button" className={`${ui.ghost} ${ui.small}`} onClick={() => setCorrecting(run.id)}>Correct</button>}

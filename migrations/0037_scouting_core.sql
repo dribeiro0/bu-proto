@@ -7,6 +7,8 @@ CREATE TABLE scout_profiles (
   profile_url TEXT NOT NULL DEFAULT '',
   interests TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(interests)),
   do_not_contact INTEGER NOT NULL DEFAULT 0 CHECK (do_not_contact IN (0, 1)),
+  -- How whoever linked them to a member knew it was the same person.
+  member_evidence TEXT NOT NULL DEFAULT '',
   version INTEGER NOT NULL DEFAULT 1,
   created_by TEXT NOT NULL COLLATE NOCASE,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),

@@ -10,6 +10,7 @@ import { dayText, send, todayIn, useMe, useParams, useScouting } from './lib'
 import { Act, Drawer, Form, Panel, Problem, Quiet, State, Stats, Tabs } from './parts'
 import { ScoutingPage } from './ScoutingPage'
 import styles from './scouting.module.css'
+import { requestTone, stageTone } from './tones'
 
 export function Component() {
   return (
@@ -46,9 +47,9 @@ function Body() {
         {requests.data?.items.length === 0 ? <Quiet>No requests in this view.</Quiet> : <Quiet>{waiting} open. Only the two people in one, and the Head of Scouting, can see it.</Quiet>}
         <ul className={styles.rows}>{requests.data?.items.map((item) => (
           <li key={item.id}>
-            <div className={styles.grow}><button type="button" className={ui.link} onClick={() => set({ request: item.id })}>{item.title}</button><span className={styles.sub}>{[`${item.from.name} to ${item.to.name}`, REQUEST_TYPE_LABELS[item.type], item.record?.label].filter(Boolean).join(' · ')}</span></div>
+            <div className={styles.grow}><button type="button" className={styles.name} onClick={() => set({ request: item.id })}>{item.title}</button><span className={styles.sub}>{[`${item.from.name} to ${item.to.name}`, REQUEST_TYPE_LABELS[item.type], item.record?.label].filter(Boolean).join(' · ')}</span></div>
             {item.dueOn && <span className={item.overdue ? styles.late : ui.dim}>{item.overdue ? 'Overdue, ' : ''}{dayText(item.dueOn)}</span>}
-            <State tone={item.status === 'done' ? 'live' : item.steps.length ? 'draft' : undefined}>{REQUEST_STATUS_LABELS[item.status]}</State>
+            <State tone={requestTone[item.status]}>{REQUEST_STATUS_LABELS[item.status]}</State>
           </li>
         ))}</ul>
       </Panel>
@@ -79,7 +80,7 @@ function Profile({ email, onAsk, onClose }: { email: string; onAsk: (email: stri
       <Stats items={cardStats(scout.cards)} />
       <Panel title="Relationships">
         {scout.relationships.length === 0 && <Quiet>None assigned.</Quiet>}
-        <ul className={styles.rows}>{scout.relationships.map((row) => <li key={`${row.kind}${row.personId ?? row.campusId}`}><Link className={`${ui.link} ${styles.grow}`} to={row.personId ? `/admin/scouting/directory?list=${row.kind}s&scope=team&person=${row.personId}` : `/admin/scouting/directory?list=campus&scope=team&campus=${row.campusId}`}>{row.name}</Link><span className={ui.dim}>{row.kind}</span><State>{STAGE_LABELS[row.stage]}</State></li>)}</ul>
+        <ul className={styles.rows}>{scout.relationships.map((row) => <li key={`${row.kind}${row.personId ?? row.campusId}`}><Link className={`${styles.name} ${styles.grow}`} to={row.personId ? `/admin/scouting/directory?list=${row.kind}s&scope=team&person=${row.personId}` : `/admin/scouting/directory?list=campus&scope=team&campus=${row.campusId}`}>{row.name}</Link><span className={ui.dim}>{row.kind}</span><State tone={stageTone({ stage: row.stage, state: row.stage === 'closed' ? 'closed' : 'active' })}>{STAGE_LABELS[row.stage]}</State></li>)}</ul>
       </Panel>
       <Objectives title="Objectives" items={scout.objectives} month={month} reload={reload} assignTo={email} />
       {editing && <TargetForm month={month} scout={email} official onDone={reload} onClose={() => setEditing(false)} />}
@@ -102,10 +103,10 @@ function Request({ id, onClose }: { id: number; onClose: () => void }) {
   const path = item.record && recordPath(item.record)
   return (
     <Drawer title={item.title} kicker={`${REQUEST_TYPE_LABELS[item.type]} request`} onClose={onClose}>
-      <div className={styles.actions}><State tone={item.status === 'done' ? 'live' : 'draft'}>{REQUEST_STATUS_LABELS[item.status]}</State><span className={ui.dim}>{item.from.name} to {item.to.name}{item.dueOn && `, due ${dayText(item.dueOn)}`}</span></div>
+      <div className={styles.actions}><State tone={requestTone[item.status]}>{REQUEST_STATUS_LABELS[item.status]}</State><span className={ui.dim}>{item.from.name} to {item.to.name}{item.dueOn && `, due ${dayText(item.dueOn)}`}</span></div>
       <Panel title="What’s needed">
         <p className={styles.body}>{item.context || 'No more detail.'}</p>
-        {item.record && <p className={styles.quiet}>About {path ? <Link className={ui.link} to={`/admin/scouting/${path}`}>{item.record.label}</Link> : item.record.label}{item.swap && <>, in exchange for {item.swap.label}</>}</p>}
+        {item.record && <p className={styles.quiet}>About {path ? <Link className={styles.name} to={`/admin/scouting/${path}`}>{item.record.label}</Link> : item.record.label}{item.swap && <>, in exchange for {item.swap.label}</>}</p>}
         {transfer && item.status === 'open' && <Quiet>{item.newOwner?.name} becomes its scout once {item.to.name} accepts or the Head of Scouting approves. Either one is enough. Until then nothing changes.</Quiet>}
         {item.decidedBy && <Quiet>Settled by {item.decidedBy.name}.</Quiet>}
       </Panel>

@@ -6,6 +6,7 @@ import { matchesQuery } from '../../lib/people.ts'
 import { campusEditSql, campusFor, campusMineSql, notFound, personSql, requireCan, requireScout } from '../../lib/scouting/access.ts'
 import type { Change } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
+import { keepTotals } from '../../lib/scouting/metrics.ts'
 import { ensureContact } from '../../lib/scouting/people.ts'
 import { CONVERSATION_SELECT, toConversations, toHistory, toTask, type ConversationRow, type HistoryDbRow, type TaskRow } from '../../lib/scouting/rows.ts'
 import { assertAssignable } from '../../lib/scouting/team.ts'
@@ -291,6 +292,7 @@ app.delete('/campus/:id', async (c) => {
   const commit = await ctx.commit()
   await commit
     .first('UPDATE campus_relationships SET version = version + 1 WHERE id = ? AND version = ?', [row.id, row.version], { entity: 'campus', id: row.id, action: 'deleted' })
+    .add(keepTotals(ctx.db, 'campus_id', row.id, commit.gate))
     .and(`DELETE FROM campus_relationships WHERE id = ? AND ${commit.gate}`, [row.id])
     .run()
   return c.body(null, 204)

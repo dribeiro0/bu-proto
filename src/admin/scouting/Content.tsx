@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { CHANNEL_LABELS, CHANNELS, CONSENT_LABELS, CONSENT_STATUSES, CONTENT_KIND_LABELS, CONTENT_STATUS_LABELS, CONTENT_STATUSES, type ContentRecord, type ContentRow, type ContentStatus } from '../../../shared/scouting'
+import { CHANNEL_LABELS, CHANNELS, CONSENT_LABELS, CONSENT_STATUSES, CONTENT_KIND_LABELS, CONTENT_STATUS_LABELS, CONTENT_STATUSES, type ContentRecord, type ContentRow } from '../../../shared/scouting'
 import ui from '../admin.module.css'
 import { formatTimestamp } from '../lib/format'
 import { NewContent } from './ContentForm'
@@ -8,6 +8,7 @@ import { send, useMe, useParams, useScouting } from './lib'
 import { Act, Drawer, Form, Panel, Pick, Problem, Quiet, State, Stats, Tabs } from './parts'
 import { ScoutingPage } from './ScoutingPage'
 import styles from './scouting.module.css'
+import { consentTone, contentTone } from './tones'
 
 export function Component() {
   return (
@@ -16,8 +17,6 @@ export function Component() {
     </ScoutingPage>
   )
 }
-
-const tone = (status: ContentStatus) => (status === 'ready' || status === 'published' ? 'live' : status === 'changes_requested' ? 'sample' : 'draft')
 
 function Body() {
   const { me } = useMe()
@@ -48,10 +47,10 @@ function Body() {
               <thead><tr>{['Submission', 'Channel', 'Source', 'Review status', 'Owner'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
               <tbody>{data.items.map((item) => (
                 <tr key={item.id}>
-                  <td>{item.canOpen ? <button type="button" className={ui.link} onClick={() => set({ item: item.id })}>{item.title}</button> : item.title}<span className={styles.sub}>{[CONTENT_KIND_LABELS[item.kind], item.related].filter(Boolean).join(' · ')}</span></td>
+                  <td>{item.canOpen ? <button type="button" className={styles.name} onClick={() => set({ item: item.id })}>{item.title}</button> : item.title}<span className={styles.sub}>{[CONTENT_KIND_LABELS[item.kind], item.related].filter(Boolean).join(' · ')}</span></td>
                   <td data-label="Channel">{CHANNEL_LABELS[item.channel]}</td>
                   <td data-label="Source">{{ trov: 'Trov artifact', file: 'Uploaded file', link: 'Link', none: 'Nothing attached' }[item.source]}{item.source === 'trov' && <span className={styles.sub}>{item.reference}</span>}</td>
-                  <td data-label="Status"><State tone={tone(item.status)}>{CONTENT_STATUS_LABELS[item.status]}</State></td>
+                  <td data-label="Status"><State tone={contentTone[item.status]}>{CONTENT_STATUS_LABELS[item.status]}</State></td>
                   <td data-label="Owner">{item.owner.name}</td>
                 </tr>
               ))}</tbody>
@@ -78,7 +77,7 @@ function Record({ id, onClose }: { id: number; onClose: () => void }) {
   const button = (label: string, to: typeof dialog, primary = false) => <button type="button" className={`${primary ? ui.primary : ui.button} ${ui.small}`} onClick={() => setDialog(to)}>{label}</button>
   return (
     <Drawer title={item.title} kicker={`${CONTENT_KIND_LABELS[item.kind]} · ${CHANNEL_LABELS[item.channel]}`} onClose={onClose}>
-      <div className={styles.actions}><State tone={tone(item.status)}>{CONTENT_STATUS_LABELS[item.status]}</State><span className={ui.dim}>By {item.owner.name}, version {item.revision}</span></div>
+      <div className={styles.actions}><State tone={contentTone[item.status]}>{CONTENT_STATUS_LABELS[item.status]}</State><span className={ui.dim}>By {item.owner.name}, version {item.revision}</span></div>
       {item.takedownNeeded && <Problem>Someone withdrew their consent after this went out. Take it down, then withdraw it here.</Problem>}
       <Panel title="Submission" actions={item.canEdit && item.status !== 'in_review' && button('Edit', 'edit')}>
         <p className={styles.body}>{item.body || 'No text.'}</p>
@@ -86,8 +85,8 @@ function Record({ id, onClose }: { id: number; onClose: () => void }) {
           {item.person && <><dt>About</dt><dd>{item.person.name}</dd></>}
           {item.event && <><dt>Event</dt><dd>{item.event.title}</dd></>}
           {item.scheduledFor && <><dt>Scheduled</dt><dd>{formatTimestamp(item.scheduledFor)}</dd></>}
-          {item.publishedAt && <><dt>Published</dt><dd>{formatTimestamp(item.publishedAt)}{item.publishedUrl && <> <a className={ui.link} href={item.publishedUrl} target="_blank" rel="noreferrer">See it</a></>}</dd></>}
-          {item.winId && <><dt>Win</dt><dd><Link className={ui.link} to={`/admin/wins/${item.winId}`}>Finish it on the Wins page</Link></dd></>}
+          {item.publishedAt && <><dt>Published</dt><dd>{formatTimestamp(item.publishedAt)}{item.publishedUrl && <> <a className={styles.name} href={item.publishedUrl} target="_blank" rel="noreferrer">See it</a></>}</dd></>}
+          {item.winId && <><dt>Win</dt><dd><Link className={styles.name} to={`/admin/wins/${item.winId}`}>Finish it on the Wins page</Link></dd></>}
         </dl>
       </Panel>
       <Panel title="Files and links">
@@ -96,7 +95,7 @@ function Record({ id, onClose }: { id: number; onClose: () => void }) {
           <div key={asset.id} className={styles.note}>
             {asset.contentType?.startsWith('image/') && asset.url && <img src={asset.url} alt={asset.label} style={{ maxWidth: '100%' }} />}
             {asset.contentType?.startsWith('video/') && asset.url && <video src={asset.url} controls preload="metadata" style={{ maxWidth: '100%' }} />}
-            {asset.url && <a className={ui.link} href={asset.url} target="_blank" rel="noreferrer">{asset.label}</a>}
+            {asset.url && <a className={styles.name} href={asset.url} target="_blank" rel="noreferrer">{asset.label}</a>}
           </div>
         ))}
         {me.uploads && item.canEdit && ['draft', 'submitted', 'changes_requested'].includes(item.status) && <Upload id={id} onDone={reload} />}
@@ -104,7 +103,7 @@ function Record({ id, onClose }: { id: number; onClose: () => void }) {
       </Panel>
       <Panel title="Consent to publish" actions={item.canConsent && button('Record consent', 'consent')}>
         {item.consents.length === 0 && <Quiet>Nobody listed. Add everyone who can be recognized.</Quiet>}
-        <ul className={styles.rows}>{item.consents.map((entry) => <li key={entry.id}><span className={styles.grow}>{entry.personName}<span className={styles.sub}>{[CHANNEL_LABELS[entry.channel], entry.evidence].filter(Boolean).join(' · ')}</span></span><State tone={entry.status === 'given' ? 'live' : entry.status === 'pending' ? 'draft' : 'sample'}>{CONSENT_LABELS[entry.status]}</State></li>)}</ul>
+        <ul className={styles.rows}>{item.consents.map((entry) => <li key={entry.id}><span className={styles.grow}>{entry.personName}<span className={styles.sub}>{[CHANNEL_LABELS[entry.channel], entry.evidence].filter(Boolean).join(' · ')}</span></span><State tone={consentTone[entry.status]}>{CONSENT_LABELS[entry.status]}</State></li>)}</ul>
       </Panel>
       {item.steps.length > 0 && (
         <Panel title="Next">

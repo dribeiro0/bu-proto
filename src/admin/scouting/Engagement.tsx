@@ -7,6 +7,7 @@ import { personField } from './helpers'
 import { dayText, send, useMe, useParams, useSave, useScouting } from './lib'
 import { Act, Drawer, Form, Panel, Pick, Problem, Quiet, State, Stats } from './parts'
 import styles from './scouting.module.css'
+import { engagementTone } from './tones'
 
 // Attendance: who was invited, registered and came, and running an event's check-in.
 
@@ -41,7 +42,7 @@ export function EngagementList({ team, scout }: { team: boolean; scout: boolean 
                   <tr key={item.id}>
                     <td><Link className={ui.rowTitle} to={`?${new URLSearchParams({ list: 'engagement', ...(team && { scope: 'team' }), person: String(item.person?.id) })}`}>{item.person?.name}</Link></td>
                     <td data-label="Event">{item.event.title}<span className={styles.sub}>{dayText(item.event.date)}</span></td>
-                    <td data-label="Status"><State tone={item.status === 'attended' ? 'live' : undefined}>{ENGAGEMENT_LABELS[item.status]}</State></td>
+                    <td data-label="Status"><State tone={engagementTone[item.status]}>{ENGAGEMENT_LABELS[item.status]}</State></td>
                     <td data-label="Recorded">{item.recordedAt ? dayText(item.recordedAt) : <span className={ui.dim}>Not checked in</span>}</td>
                     <td>{item.canEdit && <button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setEditing(item)}>Update<span className={ui.srOnly}> {item.person?.name}</span></button>}</td>
                   </tr>
@@ -100,7 +101,7 @@ function Checkin({ id, onClose }: { id: number; onClose: () => void }) {
             <ul className={styles.rows}>{sheet.rows.map((row) => (
               <li key={row.id}>
                 <span className={styles.grow}>{row.person?.name ?? row.unidentified}<span className={styles.sub}>{[row.person ? '' : 'Not matched to a person', row.registered && 'registered', row.evidence].filter(Boolean).join(' · ')}</span></span>
-                <State tone={row.status === 'attended' ? 'live' : undefined}>{ENGAGEMENT_LABELS[row.status]}</State>
+                <State tone={engagementTone[row.status]}>{ENGAGEMENT_LABELS[row.status]}</State>
                 {row.unidentified !== null && <><button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setNaming({ path: `${path}/identify`, name: row.unidentified!, body: { rowId: row.id } })}>Match</button><Act done="Added to People" work={(key) => send('POST', `${path}/identify`, { rowId: row.id, addToPeople: true }, key).then(reload)}>Add to People</Act></>}
                 {row.person && row.status !== 'attended' && manager && <Act done="Marked" work={(key) => send('POST', '/engagement', { eventId: id, contactId: row.person!.id, status: 'attended', evidence: `Checked in by hand by ${me.email}`, version: row.version }, key).then(reload)}>Here</Act>}
               </li>
@@ -131,7 +132,7 @@ function QrCode({ url, code }: { url: string; code: string }) {
   }, [url])
   return (
     <Panel title="Check-in code">
-      {url ? image && <><img className={styles.qr} src={image} alt="QR code that opens this event’s check-in form" /><div className={styles.actions}><a className={ui.button} href={image} download="check-in.gif">Download</a><a className={ui.link} href={url} target="_blank" rel="noreferrer">Open the form</a></div></> : <Quiet>Add this event’s Google Form and its QR code shows here.</Quiet>}
+      {url ? image && <><img className={styles.qr} src={image} alt="QR code that opens this event’s check-in form" /><div className={styles.actions}><a className={ui.button} href={image} download="check-in.gif">Download</a><a className={styles.name} href={url} target="_blank" rel="noreferrer">Open the form</a></div></> : <Quiet>Add this event’s Google Form and its QR code shows here.</Quiet>}
       <Quiet>Event code, for the form’s script: <b>{code}</b></Quiet>
     </Panel>
   )

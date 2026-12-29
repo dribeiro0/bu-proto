@@ -9,6 +9,7 @@ import { SegmentGroup } from '../components/SegmentGroup'
 import { useToast } from '../lib/toast'
 import { useSave } from './lib'
 import styles from './scouting.module.css'
+import { type Tone } from './tones'
 
 // Pieces the Scouting pages are built from.
 
@@ -51,15 +52,18 @@ export function Drawer({ title, kicker, onClose, children }: { title: string; ki
 
 export function Panel({ title, actions, children, id }: { title: string; actions?: ReactNode; children: ReactNode; id?: string }) {
   return (
-    <section className={ui.panel} aria-label={title} id={id}>
-      <div className={styles.head}>
-        <h3>{title}</h3>
-        {actions && <div className={styles.actions}>{actions}</div>}
+    <section className={ui.panelFlush} aria-label={title} id={id}>
+      <div className={ui.flushHead}>
+        <h3 className={ui.panelTitle}>{title}</h3>
+        {actions && <div className={`${styles.actions} ${styles.panelActions}`}>{actions}</div>}
       </div>
-      {children}
+      <div className={styles.panelBody}>{children}</div>
     </section>
   )
 }
+
+/** Initials beside a name, as the rest of the portal shows people. */
+export const Avatar = ({ name }: { name: string }) => <span className={ui.avatar} aria-hidden="true">{name.split(/\s+/).map((word) => word[0]).slice(0, 2).join('').toUpperCase()}</span>
 
 export function Stats({ items }: { items: { label: string; value: ReactNode; note?: ReactNode; share?: number | null }[] }) {
   return (
@@ -69,7 +73,7 @@ export function Stats({ items }: { items: { label: string; value: ReactNode; not
           <dt>{item.label}</dt>
           <dd>{item.value}</dd>
           {item.share !== undefined && item.share !== null && (
-            <span className={styles.track} aria-hidden="true">
+            <span className={styles.track} data-done={item.share >= 100 || undefined} aria-hidden="true">
               <span style={{ width: `${Math.min(100, item.share)}%` }} />
             </span>
           )}
@@ -129,9 +133,9 @@ export function Pick({ label, value, onChange, options }: { label: string; value
   )
 }
 
-export function State({ tone, children }: { tone?: 'live' | 'draft' | 'sample' | 'filled'; children: ReactNode }) {
+export function State({ tone, children }: { tone?: Tone; children: ReactNode }) {
   return (
-    <span className={ui.state} data-tone={tone}>
+    <span className={`${ui.state} ${styles.state}`} data-kind={tone ?? 'none'}>
       {children}
     </span>
   )

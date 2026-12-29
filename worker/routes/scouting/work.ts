@@ -368,11 +368,11 @@ app.get('/dashboard', async (c) => {
     // Cumulative, as the prototype has it: how it's going overall, not this month's score.
     db
       .prepare(
-        `WITH people AS (SELECT DISTINCT p.contact_id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE t.archived_at IS NULL AND ${own ? mineSql(access) : '1'}),
+        `WITH people AS (SELECT DISTINCT p.contact_id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE t.archived_at IS NULL AND ${own ? mineSql(access) : summarySql(access)}),
            came AS (SELECT a.contact_id, COUNT(*) AS n FROM event_participation a JOIN people ON people.contact_id = a.contact_id WHERE a.attendance = 'attended' GROUP BY a.contact_id)
          SELECT (SELECT COALESCE(SUM(n), 0) FROM came) AS attendance, (SELECT COUNT(*) FROM came WHERE n > 1) AS returned,
-           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status NOT IN ('connected', 'closed') AND ${own ? mineSql(access) : '1'}) AS openOpportunities,
-           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status = 'connected' AND ${own ? mineSql(access) : '1'}) AS connections`,
+           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status NOT IN ('connected', 'closed') AND ${own ? mineSql(access) : summarySql(access)}) AS openOpportunities,
+           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status = 'connected' AND ${own ? mineSql(access) : summarySql(access)}) AS connections`,
       )
       .first<Omit<Dashboard['outcomes'], 'returning'> & { returned: number }>(),
     own

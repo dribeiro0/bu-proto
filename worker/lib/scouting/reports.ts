@@ -78,16 +78,18 @@ export async function buildReport(db: D1Database, kind: ReportKind, from: string
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1
   const month = kind === 'monthly' ? from.slice(0, 7) : undefined
   const earlier = month ? monthRange(addDays(from, -1).slice(0, 7)) : { from: addDays(from, -days), to: addDays(from, -1) }
+  // Restricted prospects are left out of what's going on now: next to the list a scout can see, an exact
+  // total would say how many are hidden.
   const [current, before, rest] = await Promise.all([
     tally(db, from, to, month),
     tally(db, earlier.from, earlier.to, month && earlier.from.slice(0, 7)),
     db.batch([
       db.prepare(
         `SELECT (SELECT COUNT(*) FROM scout_tracks WHERE kind = 'builder' AND state <> 'closed' AND archived_at IS NULL) AS builders,
-           (SELECT COUNT(*) FROM scout_tracks WHERE kind = 'prospect' AND state <> 'closed' AND archived_at IS NULL) AS prospects,
+           (SELECT COUNT(*) FROM scout_tracks WHERE kind = 'prospect' AND visibility = 'team' AND state <> 'closed' AND archived_at IS NULL) AS prospects,
            (SELECT COUNT(*) FROM campus_relationships WHERE state <> 'closed' AND archived_at IS NULL) AS campus,
-           (SELECT COUNT(*) FROM scout_opportunities WHERE status NOT IN ('connected', 'closed')) AS opportunities,
-           (SELECT COUNT(*) FROM scout_opportunities WHERE status = 'review_requested') AS awaitingReview,
+           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE t.visibility = 'team' AND o.status NOT IN ('connected', 'closed')) AS opportunities,
+           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE t.visibility = 'team' AND o.status = 'review_requested') AS awaitingReview,
            (SELECT COUNT(*) FROM content_items WHERE status IN ('submitted', 'in_review')) AS inReview`,
       ),
       db.prepare(`SELECT metric, target FROM scout_targets WHERE month = ? AND scout_email = '' AND target IS NOT NULL`).bind(month ?? ''),

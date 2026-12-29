@@ -183,12 +183,12 @@ function Queue({ items, team, reload }: { items: QueueItem[]; team: boolean; rel
         {shown.map((item) => (
           <li key={item.key}>
             <div className={styles.grow}>
-              {item.to ? <Link className={ui.link} to={item.to}>{item.title}</Link> : item.href ? <a className={ui.link} href={item.href} target="_blank" rel="noreferrer">{item.title}</a> : item.title}
+              {item.to ? <Link className={styles.name} to={item.to}>{item.title}</Link> : item.href ? <a className={styles.name} href={item.href} target="_blank" rel="noreferrer">{item.title}</a> : item.title}
               {item.detail && <span className={styles.sub}>{item.detail}</span>}
             </div>
             {item.dueOn && <span className={item.overdue ? styles.late : ui.dim}>{item.overdue ? 'Overdue, ' : ''}{dayText(item.dueOn)}</span>}
             {team && <span className={ui.dim}>{item.owner?.name ?? 'Nobody yet'}</span>}
-            <State tone={item.overdue ? 'sample' : undefined}>{KIND[item.kind]}</State>
+            <State tone={item.overdue ? 'bad' : ['request', 'opportunity', 'content', 'unassigned'].includes(item.kind) ? 'wait' : 'none'}>{KIND[item.kind]}</State>
             {item.task && <Act done="Done" title={`Mark “${item.title}” done`} work={(key) => send('PATCH', `/tasks/${item.task!.id}`, { version: item.task!.version, done: true }, key).then(reload)}>Done</Act>}
           </li>
         ))}
@@ -204,7 +204,7 @@ function Bars({ counts, stages, list }: { counts: Record<string, number>; stages
   const max = Math.max(1, ...all.map((stage) => counts[stage] ?? 0))
   return all.map((stage) => (
     <div key={stage} className={styles.bar}>
-      <Link className={ui.link} to={`/admin/scouting/directory?list=${list}&scope=team&stage=${stage}`}>{STAGE_LABELS[stage]}</Link>
+      <Link className={styles.name} to={`/admin/scouting/directory?list=${list}&scope=team&stage=${stage}`}>{STAGE_LABELS[stage]}</Link>
       <span className={styles.track} aria-hidden="true"><span style={{ width: `${((counts[stage] ?? 0) / max) * 100}%` }} /></span>
       <b>{counts[stage] ?? 0}</b>
     </div>
@@ -237,7 +237,7 @@ export function Objectives({ title, items, month, reload, assignTo }: { title: s
         {items.map((item) => (
           <li key={item.id}>
             <div className={styles.grow}>{item.title}{item.detail && <span className={styles.sub}>{item.detail}</span>}<span className={styles.sub}>{[item.owner?.name, item.dueOn && `due ${dayText(item.dueOn)}`, item.proposedTo && `offered to ${item.proposedTo.name}`].filter(Boolean).join(' · ')}</span></div>
-            {item.done && <State tone="live">Done</State>}
+            {item.done && <State tone="good">Done</State>}
             {item.canEdit && <Act work={(key) => send('PATCH', `/objectives/${item.id}`, { version: item.version, done: !item.done }, key).then(reload)}>{item.done ? 'Reopen' : 'Mark done'}</Act>}
           </li>
         ))}

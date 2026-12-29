@@ -60,11 +60,11 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
       `SELECT r.id, COALESCE(o.name, r.title) AS title, 'No next step' AS detail, NULL AS due_on, r.owner_email, 'directory?list=campus&campus=' || r.id AS path, 1 AS open FROM campus_relationships r LEFT JOIN orgs o ON o.id = r.org_id
        WHERE r.state = 'active' AND r.archived_at IS NULL AND r.owner_email IS NOT NULL AND ${own ? mine('r.owner_email') : campusEditSql(access)} AND NOT EXISTS (SELECT 1 FROM scout_tasks k WHERE k.done_at IS NULL AND k.campus_id = r.id)`,
     ],
-    // Nobody has these. The team list shows them to everyone; the Head also gets them in their own.
+    // Nobody has these, or whoever did has left the team. The team list shows them to everyone; the Head also gets them in their own.
     [
       'unassigned',
       `SELECT t.id, c.name AS title, 'Needs a scout' AS detail, NULL AS due_on, NULL AS owner_email, ${path} AS path, 1 AS open FROM scout_tracks t ${person}
-       WHERE t.owner_email IS NULL AND t.state <> 'closed' AND t.archived_at IS NULL AND ${summarySql(access)} AND ${own && !access.can('assign') ? 0 : 1}`,
+       WHERE (t.owner_email IS NULL OR lower(t.owner_email) NOT IN (${[...team.assignable].map(lit).join(', ')})) AND t.state <> 'closed' AND t.archived_at IS NULL AND ${summarySql(access)} AND ${own && !access.can('assign') ? 0 : 1}`,
     ],
     [
       'request',
@@ -76,7 +76,7 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
       `SELECT o.id, o.title, CASE WHEN o.status = 'review_requested' THEN 'Waiting on your review' WHEN o.status = 'approved' THEN 'Approved: arrange it' WHEN o.status = 'arranged' THEN 'Arranged: record how it went' ELSE 'Move this along' END AS detail,
          o.due_on, o.owner_email, 'directory?list=opportunities&opportunity=' || o.id AS path, 1 AS open
        FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id
-       WHERE t.archived_at IS NULL AND ((${reviewable} AND o.requested_by <> ${lit(me)}) OR (${detailSql(access)} AND ${mine('o.owner_email')} AND (o.status IN ('approved', 'arranged') OR (o.status = 'needs_discussion' AND o.due_on IS NOT NULL))))`,
+       WHERE t.archived_at IS NULL AND ((${reviewable} AND o.requested_by <> ${lit(me)} AND o.owner_email <> ${lit(me)} AND t.owner_email IS NOT ${lit(me)}) OR (${detailSql(access)} AND ${mine('o.owner_email')} AND (o.status IN ('approved', 'arranged') OR (o.status = 'needs_discussion' AND o.due_on IS NOT NULL))))`,
     ],
     [
       'content',

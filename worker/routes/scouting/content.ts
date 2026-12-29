@@ -337,6 +337,15 @@ app.post('/content/:id/nominate', async (c) => {
 
 // ---- Files ----------------------------------------------------------------------------------------------
 
+const MAX_FILES = 10
+const fileName = (header: string) => {
+  try {
+    return decodeURIComponent(header)
+  } catch {
+    return ''
+  }
+}
+
 app.post('/content/:id/files', async (c) => {
   const ctx = await scouting(c)
   const store = mediaStore(c.env)
@@ -345,6 +354,8 @@ app.post('/content/:id/files', async (c) => {
   if (row.owner_email.toLowerCase() !== ctx.me) throw new ApiError(403, 'Only whoever submitted it can add files.')
   // Files are part of what gets approved, so they go on before that.
   if (!['draft', 'submitted', 'changes_requested'].includes(row.status)) throw new ApiError(409, 'It’s past the point of adding files. Edit it first.')
+  const held = await ctx.db.prepare(`SELECT COUNT(*) AS n FROM content_assets WHERE item_id = ? AND kind = 'file'`).bind(row.id).first<{ n: number }>()
+  if ((held?.n ?? 0) >= MAX_FILES) throw new ApiError(409, `Up to ${MAX_FILES} files on one submission.`)
   const type = (c.req.header('Content-Type') ?? '').split(';')[0].trim().toLowerCase()
   const size = Number(c.req.header('Content-Length') ?? 0)
   if (size > MAX_UPLOAD) throw new ApiError(413, 'Files can be up to 95 MB. Link anything bigger.')
@@ -360,7 +371,7 @@ app.post('/content/:id/files', async (c) => {
     throw new ApiError(415, 'Photos (JPEG, PNG, WebP), video (MP4, MOV, WebM) and PDFs only.')
   }
   const key = `scouting/${row.id}/${randomToken(18)}`
-  const label = decodeURIComponent(c.req.header('X-File-Name') ?? '').replace(/[^\w .()-]/g, '_').slice(0, 160) || 'File'
+  const label = fileName(c.req.header('X-File-Name') ?? '').replace(/[^\w .()-]/g, '_').slice(0, 160) || 'File'
   const saved = await store.put(key, rest, type)
   if (saved.size === 0 || saved.size > MAX_UPLOAD) {
     await store.remove(key)
@@ -368,8 +379,10 @@ app.post('/content/:id/files', async (c) => {
   }
   const commit = await ctx.commit()
   try {
+    // The version moves on, so a reviewer who hasn't seen this file can't approve it by accident.
     await commit
-      .first(`INSERT INTO content_assets (item_id, kind, label, object_key, content_type, size, added_by) VALUES (?, 'file', ?, ?, ?, ?, ?)`, [row.id, label, key, type, saved.size, ctx.me], { entity: 'content', id: row.id, action: 'file_added' })
+      .first(`UPDATE content_items SET version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ? AND status IN ('draft', 'submitted', 'changes_requested')`, [row.id, row.version], { entity: 'content', id: row.id, action: 'file_added' })
+      .and(`INSERT INTO content_assets (item_id, kind, label, object_key, content_type, size, added_by) SELECT ?, 'file', ?, ?, ?, ?, ? WHERE ${commit.gate}`, [row.id, label, key, type, saved.size, ctx.me])
       // Still being looked at: the version on record has to include it.
       .and(`UPDATE content_revisions SET assets = ${SNAPSHOT(String(row.id))} WHERE item_id = ? AND revision = ? AND decision IS NULL AND ${commit.gate}`, [row.id, row.revision])
       .run()

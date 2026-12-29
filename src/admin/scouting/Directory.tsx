@@ -8,10 +8,11 @@ import { CampusDrawer } from './CampusDrawer'
 import { EngagementList } from './Engagement'
 import { dayText, useMe, useParams, useScouting } from './lib'
 import { OpportunityList } from './Opportunities'
-import { FitMeter, Pick, Problem, Quiet, State, Tabs } from './parts'
+import { Avatar, FitMeter, Pick, Problem, Quiet, State, Tabs } from './parts'
 import { PersonDrawer } from './PersonDrawer'
 import { ScoutingPage } from './ScoutingPage'
 import styles from './scouting.module.css'
+import { stageTone } from './tones'
 
 const LISTS = ['builders', 'prospects', 'campus', 'engagement', 'opportunities'] as const
 type List = (typeof LISTS)[number]
@@ -128,13 +129,13 @@ function Person({ row }: { row: PersonRow }) {
   const id = String(row.personId)
   return (
     <tr>
-      <td><Link className={ui.rowTitle} to={open({ person: id })}>{row.name}</Link><span className={styles.sub}>{row.headline}</span></td>
-      <td data-label="Stage"><State tone={row.state === 'active' ? 'live' : undefined}>{stageOf(row)}</State>{row.restricted && <span className={styles.sub}>Restricted</span>}</td>
-      <td data-label="Other track">{row.other ? <Link className={ui.link} to={open({ person: id, list: `${row.other.kind}s` })}>{row.other.kind === 'builder' ? 'Builder' : 'Prospect'}<span className={styles.sub}>{stageOf(row.other)}</span></Link> : <span className={ui.dim}>None</span>}</td>
+      <td><span className={styles.who}><Avatar name={row.name} /><span><Link className={ui.rowTitle} to={open({ person: id })}>{row.name}</Link><span className={styles.sub}>{row.headline}</span></span></span></td>
+      <td data-label="Stage"><State tone={stageTone(row)}>{stageOf(row)}</State>{row.restricted && <span className={styles.sub}>Restricted</span>}</td>
+      <td data-label="Other track">{row.other ? <Link className={styles.name} to={open({ person: id, list: `${row.other.kind}s` })}>{row.other.kind === 'builder' ? 'Builder' : 'Prospect'}<span className={styles.sub}>{stageOf(row.other)}</span></Link> : <span className={ui.dim}>None</span>}</td>
       <td data-label="Fit">{row.details ? <FitMeter meter={row.details.fit} /> : <Locked />}</td>
       <td data-label="Scout">{row.owner?.name ?? 'Unassigned'}</td>
       <td data-label={row.kind === 'builder' ? 'Engagement' : 'Opportunities'}>
-        {row.kind === 'builder' ? <>{row.attended} attended{row.attended > 1 && <span className={styles.sub}>Returning</span>}</> : row.details ? <>{row.details.openOpportunities} open<span className={styles.sub}>{row.details.connected} connected</span></> : <Locked />}
+        {row.kind === 'builder' ? <><span className={row.attended ? styles.came : ui.dim}>{row.attended} attended</span>{row.attended > 1 && <span className={styles.sub}>Returning</span>}</> : row.details ? <>{row.details.openOpportunities} open<span className={styles.sub}>{row.details.connected} connected</span></> : <Locked />}
       </td>
       <td data-label="Next step">{row.details ? <Next next={row.details.next} /> : <Locked />}</td>
     </tr>
@@ -145,7 +146,7 @@ function Campus({ row }: { row: CampusRow }) {
   return (
     <tr>
       <td><Link className={ui.rowTitle} to={open({ campus: String(row.id) })}>{row.title}</Link><span className={styles.sub}>{row.kind === 'organization' ? 'Organization' : 'Collaboration'}{row.project && ` · ${row.project}`}</span></td>
-      <td data-label="Stage"><State tone={row.state === 'active' ? 'live' : undefined}>{stageOf(row)}</State></td>
+      <td data-label="Stage"><State tone={stageTone(row)}>{stageOf(row)}</State></td>
       <td data-label="Scout">{row.owner?.name ?? 'Unassigned'}</td>
       <td data-label="Linked">{row.people} {row.people === 1 ? 'person' : 'people'}{row.kind === 'collaboration' && <span className={styles.sub}>{row.orgs} {row.orgs === 1 ? 'organization' : 'organizations'}</span>}</td>
       <td data-label="Next step">{row.canEdit ? <Next next={row.next} /> : <Locked />}</td>

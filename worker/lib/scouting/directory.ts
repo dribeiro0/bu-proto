@@ -182,7 +182,7 @@ export async function loadPerson(ctx: Scouting, contactId: number): Promise<Pers
   const ids = inList(open)
   const all = inList(tracks.map((track) => track.id))
   const results = await db.batch([
-    db.prepare(`${engagementSelect(access)} WHERE a.contact_id = ? ORDER BY e.date DESC`).bind(contactId),
+    db.prepare(`${engagementSelect(access)} WHERE a.contact_id = ? AND (a.invite_private = 0 OR a.attendance <> '' OR ${open.length ? 1 : 0}) ORDER BY e.date DESC`).bind(contactId),
     db.prepare(`SELECT r.id, COALESCE(o.name, r.title) AS title, x.part FROM campus_people x JOIN campus_relationships r ON r.id = x.relationship_id LEFT JOIN orgs o ON o.id = r.org_id WHERE x.contact_id = ? AND x.ended_on IS NULL AND r.archived_at IS NULL ORDER BY title`).bind(contactId),
     db.prepare(`SELECT id, track_id, new_owner FROM scout_requests WHERE type IN ('handoff', 'exchange') AND status = 'open' AND track_id IN ${all}`).bind(...tracks.map((track) => track.id)),
     db.prepare(`SELECT track_id, email FROM scout_collaborators WHERE track_id IN ${ids} ORDER BY email`).bind(...open),

@@ -9,6 +9,7 @@ import { dayText, send, useMe, useScouting } from './lib'
 import { Act, Drawer, Form, Panel, Pick, Problem, Quiet, State } from './parts'
 import { Conversations, History, Tasks } from './PersonDrawer'
 import styles from './scouting.module.css'
+import { stageTone } from './tones'
 
 type Dialog = 'edit' | 'org' | 'person' | 'event' | 'scout' | 'task' | 'log' | 'handoff' | 'delete' | null
 
@@ -35,13 +36,13 @@ export function CampusDrawer({ id, onClose }: { id: number; onClose: () => void 
   return (
     <Drawer title={item.title} kicker={collaboration ? 'Collaboration' : 'Campus organization'} onClose={onClose}>
       <div className={styles.actions}>
-        <State tone={item.state === 'active' ? 'live' : undefined}>{item.state === 'closed' ? 'Closed' : STAGE_LABELS[item.stage]}</State>
+        <State tone={stageTone(item)}>{item.state === 'closed' ? 'Closed' : STAGE_LABELS[item.stage]}</State>
         <span className={ui.dim}>{item.owner ? `Scout: ${item.owner.name}` : 'No scout yet'}</span>
         {item.archived && <State>Archived</State>}
-        {item.orgId && <Link className={ui.link} to={`/admin/orgs/${item.orgId}`}>Open in Orgs</Link>}
+        {item.orgId && <Link className={styles.name} to={`/admin/orgs/${item.orgId}`}>Open in Orgs</Link>}
         {!item.owner && me.can.claim && <Act primary done="Yours now" work={(key) => send('PUT', `${path}/owner`, { version: item.version, ownerEmail: me.email }, key).then(reload)}>Claim</Act>}
       </div>
-      {item.transfer && <Quiet>Offered to {item.transfer.to.name}. <Link className={ui.link} to={`/admin/scouting/scouts?request=${item.transfer.requestId}`}>See the request</Link></Quiet>}
+      {item.transfer && <Quiet>Offered to {item.transfer.to.name}. <Link className={styles.name} to={`/admin/scouting/scouts?request=${item.transfer.requestId}`}>See the request</Link></Quiet>}
       <Panel title="Relationship" actions={button('Edit', 'edit')}>
         <p className={styles.body}>{item.project || 'Not described yet'}</p>
         {item.source && <Quiet>Source: {item.source}</Quiet>}
@@ -68,14 +69,14 @@ export function CampusDrawer({ id, onClose }: { id: number; onClose: () => void 
       {collaboration ? (
         <Panel title="Organizations" actions={button('Add organization', 'org')}>
           {item.linkedOrgs.length === 0 && <Quiet>None yet.</Quiet>}
-          <ul className={styles.rows}>{item.linkedOrgs.map((org) => <li key={org.id}><Link className={`${ui.link} ${styles.grow}`} to={`/admin/orgs/${org.id}`}>{org.name}</Link>{unlink('org', org.id)}</li>)}</ul>
+          <ul className={styles.rows}>{item.linkedOrgs.map((org) => <li key={org.id}><Link className={`${styles.name} ${styles.grow}`} to={`/admin/orgs/${org.id}`}>{org.name}</Link>{unlink('org', org.id)}</li>)}</ul>
         </Panel>
       ) : (
-        item.collaborations.length > 0 && <Panel title="Collaborations"><ul className={styles.rows}>{item.collaborations.map((other) => <li key={other.id}><Link className={ui.link} to={`/admin/scouting/directory?list=campus&scope=team&campus=${other.id}`}>{other.title}</Link></li>)}</ul></Panel>
+        item.collaborations.length > 0 && <Panel title="Collaborations"><ul className={styles.rows}>{item.collaborations.map((other) => <li key={other.id}><Link className={styles.name} to={`/admin/scouting/directory?list=campus&scope=team&campus=${other.id}`}>{other.title}</Link></li>)}</ul></Panel>
       )}
       <Panel title={collaboration ? 'People' : 'Representatives'} actions={button('Add person', 'person')}>
         {item.linkedPeople.length === 0 && <Quiet>None yet.</Quiet>}
-        <ul className={styles.rows}>{item.linkedPeople.map((person) => <li key={person.id}><span className={styles.grow}>{person.open ? <Link className={ui.link} to={`/admin/scouting/directory?person=${person.id}`}>{person.name}</Link> : person.name}<span className={styles.sub}>{person.part}</span></span>{unlink('person', person.id)}</li>)}</ul>
+        <ul className={styles.rows}>{item.linkedPeople.map((person) => <li key={person.id}><span className={styles.grow}>{person.open ? <Link className={styles.name} to={`/admin/scouting/directory?person=${person.id}`}>{person.name}</Link> : person.name}<span className={styles.sub}>{person.part}</span></span>{unlink('person', person.id)}</li>)}</ul>
       </Panel>
       <Panel title="Events" actions={button('Add event', 'event')}>
         {item.linkedEvents.length === 0 && <Quiet>None yet.</Quiet>}

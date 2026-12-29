@@ -206,7 +206,8 @@ app.post('/opportunities/:id/step', async (c) => {
     if (!access.approves(row.type)) throw new ApiError(403, 'Someone who approves this kind has to decide.')
     if (row.status !== 'review_requested') throw new ApiError(409, 'It isn’t waiting on a review.')
     if (input.step === 'approve') {
-      if (row.requested_by?.toLowerCase() === me) throw new ApiError(403, 'Someone other than whoever asked has to approve it.')
+      // Not whoever asked, and not whoever has it: a collaborator asking on their behalf doesn't change whose it is.
+      if (row.requested_by?.toLowerCase() === me || row.owner_email.toLowerCase() === me || row.track_owner?.toLowerCase() === me) throw new ApiError(403, 'Someone other than whoever asked, or whoever looks after them, has to approve it.')
       move('approved', "approved_by = ?, approved_at = datetime('now'),", [me])
     } else {
       move('needs_discussion', "requested_by = NULL, requested_at = NULL, next_step = ?,", [input.comment.slice(0, 300)])

@@ -71,10 +71,10 @@ function Notifications({ onClose }: { onClose: () => void }) {
         {data?.items.map((item) => (
           <li key={item.id}>
             <div className={styles.grow}>
-              <Link className={ui.link} to={item.to} onClick={() => { void send('POST', '/notifications/read', { ids: [item.id] }).catch(() => {}); onClose() }}>{item.title}</Link>
+              <Link className={styles.name} to={item.to} onClick={() => { void send('POST', '/notifications/read', { ids: [item.id] }).catch(() => {}); onClose() }}>{item.title}</Link>
               <span className={styles.sub}>{item.text} {formatRelative(item.at)}</span>
             </div>
-            <State tone={item.read ? undefined : 'draft'}>{item.kind}{!item.read && <span className={ui.srOnly}>, unread</span>}</State>
+            <State tone={item.read ? 'none' : 'next'}>{item.kind}{!item.read && <span className={ui.srOnly}>, unread</span>}</State>
           </li>
         ))}
       </ul>

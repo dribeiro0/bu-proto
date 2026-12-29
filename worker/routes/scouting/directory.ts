@@ -18,7 +18,7 @@ import { requireGate } from '../../lib/access.ts'
 import { bostonToday } from '../../lib/dates.ts'
 import { ApiError, idParam, readBody } from '../../lib/http.ts'
 import { loadPeople } from '../../lib/peopleData.ts'
-import { editableTrack, notFound, personDetailSql, requireCan, requireScout, summarySql, trackFor } from '../../lib/scouting/access.ts'
+import { detailSql, editableTrack, notFound, personDetailSql, requireCan, requireScout, summarySql, trackFor } from '../../lib/scouting/access.ts'
 import type { Change } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
 import { listTracks, loadPerson, type ListQuery } from '../../lib/scouting/directory.ts'
@@ -96,13 +96,17 @@ app.post('/people', async (c) => {
   if (contactId !== null) {
     const { results } = await db
       .prepare(
-        `SELECT p.do_not_contact, t.id, t.kind, ${summarySql(access)} AS visible FROM scout_profiles p LEFT JOIN scout_tracks t ON t.profile_id = p.id WHERE p.contact_id = ?`,
+        `SELECT p.do_not_contact, t.id, t.kind, ${summarySql(access)} AS visible, ${detailSql(access)} AS mine FROM scout_profiles p LEFT JOIN scout_tracks t ON t.profile_id = p.id WHERE p.contact_id = ?`,
       )
       .bind(contactId)
-      .all<{ do_not_contact: number; id: number | null; kind: TrackKind | null; visible: number }>()
-    const hidden = results.some((row) => row.id !== null && !row.visible && kinds.includes(row.kind!))
-    if ((hidden || results.some((row) => row.do_not_contact)) && !access.can('see_all')) {
-      // The same answer whether they asked not to be contacted or are on a restricted track.
+      .all<{ do_not_contact: number; id: number | null; kind: TrackKind | null; visible: number; mine: number }>()
+    const seen = results.filter((row) => row.visible).map((row) => row.kind!)
+    if (kinds.every((kind) => seen.includes(kind))) return c.json({ item: await loadPerson(ctx, contactId), existing: true })
+    // Taking up someone another scout already works with, someone who asked not to be contacted, and
+    // someone on a restricted track all get the same answer, so it never says which.
+    const hidden = results.some((row) => row.id !== null && !row.visible)
+    const others = results.some((row) => row.visible && !row.mine)
+    if ((hidden || others || results.some((row) => row.do_not_contact)) && !access.can('see_all')) {
       const commit = await ctx.commit()
       await commit
         .first('UPDATE contacts SET updated_at = updated_at WHERE id = ?', [contactId], { entity: 'person', id: contactId, action: 'confirm_requested' })
@@ -174,6 +178,9 @@ app.patch('/people/:id', async (c) => {
   if (input.email !== undefined && input.email !== (person.identity?.email ?? '')) {
     if (person.identity?.email && !access.can('see_all')) throw new ApiError(403, 'They already have an email. Ask the Head of Scouting to correct it.')
     const taken = input.email && (await db.prepare('SELECT 1 FROM contacts WHERE email = ? AND id <> ?').bind(input.email, id).first())
+    // A member's address would make People treat the two as one person. That takes a confirmed link.
+    const member = input.email && (await db.prepare('SELECT 1 FROM members WHERE email = ? AND id IS NOT (SELECT member_id FROM contacts WHERE id = ?)').bind(input.email, id).first())
+    if (member) throw new ApiError(409, 'That’s a member’s email. Ask the Head of Scouting to link the two.', { email: 'A member’s' })
     if (taken) throw new ApiError(409, 'Someone else in People has that email. If they’re the same person, ask an admin to merge them.', { email: 'Already in People' })
   }
   const values: Record<string, string | number | undefined> = {
@@ -391,8 +398,10 @@ app.post('/people/:id/member-link', async (c) => {
   if (!member) throw new ApiError(404, 'There’s no member with that number.', { memberId: 'Not a member' })
   if (taken) throw new ApiError(409, 'That member is already linked to someone else in People. Ask an admin to merge the two.')
   const commit = await ctx.commit()
+  // How they know is kept with their profile, where only the link's own access can read it.
   await commit
     .first(`UPDATE contacts SET member_id = ?, member_linked_by = ?, member_linked_at = datetime('now') WHERE id = ? AND member_id IS NOT ?`, [input.memberId, ctx.me, id, input.memberId], { entity: 'person', id, action: 'member_linked' })
+    .and(`UPDATE scout_profiles SET member_evidence = ?, version = version + 1 WHERE contact_id = ? AND ${commit.gate}`, [input.evidence, id])
     .run()
   return c.json({ item: await loadPerson(ctx, id) })
 })

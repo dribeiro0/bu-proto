@@ -193,6 +193,7 @@ export interface OpportunityRow {
   interest_scope: string
   review_required: number
   requested_by: string | null
+  track_owner: string | null
   next_step: string
   due_on: string | null
   outcome: string
@@ -203,7 +204,7 @@ export interface OpportunityRow {
   version: number
   detail: number
 }
-export const opportunitySelect = (access: Access) => `SELECT o.*, p.contact_id, c.name, ${detailSql(access)} AS detail
+export const opportunitySelect = (access: Access) => `SELECT o.*, t.owner_email AS track_owner, p.contact_id, c.name, ${detailSql(access)} AS detail
   FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id`
 
 export const toOpportunity = (access: Access, team: Team) => (row: OpportunityRow): Opportunity => ({
@@ -227,7 +228,7 @@ export const toOpportunity = (access: Access, team: Team) => (row: OpportunityRo
   withdrawnOn: row.withdrawn_on,
   version: row.version,
   canEdit: Boolean(row.detail) && access.can('create_opportunities'),
-  canApprove: row.status === 'review_requested' && access.approves(row.type) && row.requested_by?.toLowerCase() !== access.email,
+  canApprove: row.status === 'review_requested' && access.approves(row.type) && ![row.requested_by, row.owner_email, row.track_owner].some((email) => email?.toLowerCase() === access.email),
 })
 
 /** An approver who isn't one of the person's scouts reads the request itself, and only while it's waiting on them. */

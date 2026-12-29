@@ -5,8 +5,7 @@ import ui from '../admin.module.css'
 import { dayText, send, todayIn, useMe, useParams, useScouting } from './lib'
 import { Act, Drawer, Form, Panel, Pick, Problem, Quiet, State, Stats, type Values } from './parts'
 import styles from './scouting.module.css'
-
-const tone = (item: Opportunity) => (item.status === 'connected' ? 'live' : item.status === 'closed' ? undefined : 'draft')
+import { opportunityTone } from './tones'
 
 export function OpportunityList({ team }: { team: boolean }) {
   const { get, set } = useParams()
@@ -28,10 +27,10 @@ export function OpportunityList({ team }: { team: boolean }) {
               <thead><tr>{['Opportunity', 'Person', 'Interest', 'Status', 'Owner', 'Outcome or next step'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
               <tbody>{data.items.map((item) => (
                 <tr key={item.id}>
-                  <td><button type="button" className={ui.link} onClick={() => set({ opportunity: item.id })}>{item.title}</button><span className={styles.sub}>{OPPORTUNITY_TYPE_LABELS[item.type]}</span></td>
+                  <td><button type="button" className={styles.name} onClick={() => set({ opportunity: item.id })}>{item.title}</button><span className={styles.sub}>{OPPORTUNITY_TYPE_LABELS[item.type]}</span></td>
                   <td data-label="Person">{item.person}</td>
                   <td data-label="Interest">{INTEREST_LABELS[item.interest]}</td>
-                  <td data-label="Status"><State tone={tone(item)}>{OPPORTUNITY_STATUS_LABELS[item.status]}</State></td>
+                  <td data-label="Status"><State tone={opportunityTone[item.status]}>{OPPORTUNITY_STATUS_LABELS[item.status]}</State></td>
                   <td data-label="Owner">{item.owner.name}<span className={styles.sub}>{item.dueOn ? dayText(item.dueOn) : 'No due date'}</span></td>
                   <td data-label="Outcome">{item.outcome || item.nextStep || <span className={ui.dim}>Not recorded</span>}</td>
                 </tr>
@@ -52,8 +51,8 @@ export function OpportunityRows({ items }: { items: Opportunity[] }) {
   return (
     <ul className={styles.rows}>{items.map((item) => (
       <li key={item.id}>
-        <span className={styles.grow}><Link className={ui.link} to={`/admin/scouting/directory?list=opportunities&scope=team&opportunity=${item.id}`}>{item.title}</Link><span className={styles.sub}>{[OPPORTUNITY_TYPE_LABELS[item.type], item.owner.name, item.outcome || INTEREST_LABELS[item.interest]].join(' · ')}</span></span>
-        <State tone={tone(item)}>{OPPORTUNITY_STATUS_LABELS[item.status]}</State>
+        <span className={styles.grow}><Link className={styles.name} to={`/admin/scouting/directory?list=opportunities&scope=team&opportunity=${item.id}`}>{item.title}</Link><span className={styles.sub}>{[OPPORTUNITY_TYPE_LABELS[item.type], item.owner.name, item.outcome || INTEREST_LABELS[item.interest]].join(' · ')}</span></span>
+        <State tone={opportunityTone[item.status]}>{OPPORTUNITY_STATUS_LABELS[item.status]}</State>
       </li>
     ))}</ul>
   )
@@ -91,7 +90,7 @@ function OpportunityDrawer({ id, onClose }: { id: number; onClose: () => void })
   const live = item.status !== 'connected' && item.status !== 'closed'
   return (
     <Drawer title={item.title} kicker={OPPORTUNITY_TYPE_LABELS[item.type]} onClose={onClose}>
-      <div className={styles.actions}><State tone={tone(item)}>{OPPORTUNITY_STATUS_LABELS[item.status]}</State><span className={ui.dim}>For {item.person}, with {item.owner.name}</span></div>
+      <div className={styles.actions}><State tone={opportunityTone[item.status]}>{OPPORTUNITY_STATUS_LABELS[item.status]}</State><span className={ui.dim}>For {item.person}, with {item.owner.name}</span></div>
       <Panel title="Details" actions={item.canEdit && live && button('Edit', 'edit')}>
         <dl className={styles.facts}>
           <dt>Interest</dt><dd>{INTEREST_LABELS[item.interest]}{item.interestScope && `: ${item.interestScope}`}{item.withdrawnOn && ` (withdrawn ${dayText(item.withdrawnOn)})`}</dd>

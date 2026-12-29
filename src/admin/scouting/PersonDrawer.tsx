@@ -11,6 +11,7 @@ import { dayText, send, useMe, useParams, useScouting } from './lib'
 import { OpportunityCreate, OpportunityRows } from './Opportunities'
 import { Act, Drawer, Form, Panel, Pick, Problem, Quiet, State, Tabs } from './parts'
 import styles from './scouting.module.css'
+import { engagementTone, stageTone } from './tones'
 
 type Dialog = 'profile' | 'track' | 'close' | 'log' | 'task' | 'artifact' | 'event' | 'opportunity' | 'nominate' | 'request' | 'handoff' | 'share' | 'delete' | 'erase' | 'merge' | 'member' | null
 
@@ -44,13 +45,13 @@ function Record({ person, track, reload, onClose }: { person: PersonRecord; trac
   return (
     <>
       <div className={styles.actions}>
-        <State tone={track.state === 'active' ? 'live' : undefined}>{track.state === 'closed' ? 'Closed' : STAGE_LABELS[track.stage]}</State>
+        <State tone={stageTone(track)}>{track.state === 'closed' ? 'Closed' : STAGE_LABELS[track.stage]}</State>
         <span className={ui.dim}>{track.owner ? `Scout: ${track.owner.name}` : 'No scout yet'}</span>
-        {track.visibility === 'restricted' && <State tone="sample">Restricted</State>}
+        {track.visibility === 'restricted' && <State tone="wait">Restricted</State>}
         {track.archived && <State>Archived</State>}
-        {person.doNotContact && <State tone="sample">Asked not to be contacted</State>}
+        {person.doNotContact && <State tone="bad">Asked not to be contacted</State>}
       </div>
-      {track.transfer && <Quiet>Offered to {track.transfer.to.name}. <Link className={ui.link} to={`/admin/scouting/scouts?request=${track.transfer.requestId}`}>See the request</Link></Quiet>}
+      {track.transfer && <Quiet>Offered to {track.transfer.to.name}. <Link className={styles.name} to={`/admin/scouting/scouts?request=${track.transfer.requestId}`}>See the request</Link></Quiet>}
       {track.canClaim && <div className={styles.actions}><Act primary done="Yours now" work={(key) => send('POST', `${path}/claim`, { version: track.version }, key).then(reload)}>Claim</Act></div>}
       {!open && <Panel title="Summary only"><p className={styles.body}>{[person.headline, person.project].filter(Boolean).join('\n')}</p><Quiet>Conversations, notes, fit and opportunities stay with this person’s scouts and the Head of Scouting.</Quiet>{track.owner && <div className={styles.actions}>{button('Request help', 'request')}{button('Ask for a handoff', 'handoff')}</div>}</Panel>}
 
@@ -59,9 +60,9 @@ function Record({ person, track, reload, onClose }: { person: PersonRecord; trac
           <Panel title="Identity" actions={button('Edit', 'profile')}>
             <dl className={styles.facts}>
               <dt>Email</dt><dd>{person.identity?.email || 'Not known'}</dd>
-              <dt>Profile</dt><dd>{person.identity?.url ? <a className={ui.link} href={person.identity.url} target="_blank" rel="noreferrer">{person.identity.url}</a> : 'Not recorded'}</dd>
+              <dt>Profile</dt><dd>{person.identity?.url ? <a className={styles.name} href={person.identity.url} target="_blank" rel="noreferrer">{person.identity.url}</a> : 'Not recorded'}</dd>
               <dt>Membership</dt><dd>{person.identity?.member ? `Linked to ${person.identity.member.name}` : person.identity?.suggestedMember ? `Same email as member ${person.identity.suggestedMember.name}, not linked yet` : 'Not linked to a member'}</dd>
-              <dt>People</dt><dd><Link className={ui.link} to={`/admin/people/${person.personKey}`}>Open in People</Link></dd>
+              <dt>People</dt><dd><Link className={styles.name} to={`/admin/people/${person.personKey}`}>Open in People</Link></dd>
             </dl>
             {me.can.see_all && !person.identity?.member && button('Link to a member', 'member')}
           </Panel>
@@ -92,7 +93,7 @@ function Record({ person, track, reload, onClose }: { person: PersonRecord; trac
           <FitPanel person={person} track={track} reload={reload} />
           <Panel title="Project artifacts" actions={button('Link artifact', 'artifact')}>
             {open.artifacts.length === 0 && <Quiet>Nothing linked yet.</Quiet>}
-            <ul className={styles.rows}>{open.artifacts.map((item) => <li key={item.id}><a className={`${ui.link} ${styles.grow}`} href={item.url} target="_blank" rel="noreferrer">{item.label}</a><Act done="Removed" work={(key) => send('DELETE', `/artifacts/${item.id}`, undefined, key).then(reload)}>Remove</Act></li>)}</ul>
+            <ul className={styles.rows}>{open.artifacts.map((item) => <li key={item.id}><a className={`${styles.name} ${styles.grow}`} href={item.url} target="_blank" rel="noreferrer">{item.label}</a><Act done="Removed" work={(key) => send('DELETE', `/artifacts/${item.id}`, undefined, key).then(reload)}>Remove</Act></li>)}</ul>
           </Panel>
           <Conversations items={open.conversations} onLog={() => setDialog('log')} onCorrect={setCorrecting} />
         </>
@@ -100,11 +101,11 @@ function Record({ person, track, reload, onClose }: { person: PersonRecord; trac
 
       <Panel title="Campus and collaborations">
         {person.campus.length === 0 && <Quiet>None linked. Add people from an organization’s or collaboration’s own record.</Quiet>}
-        <ul className={styles.rows}>{person.campus.map((item) => <li key={item.id}><Link className={`${ui.link} ${styles.grow}`} to={`/admin/scouting/directory?list=campus&scope=team&campus=${item.id}`}>{item.title}</Link><span className={ui.dim}>{item.part}</span></li>)}</ul>
+        <ul className={styles.rows}>{person.campus.map((item) => <li key={item.id}><Link className={`${styles.name} ${styles.grow}`} to={`/admin/scouting/directory?list=campus&scope=team&campus=${item.id}`}>{item.title}</Link><span className={ui.dim}>{item.part}</span></li>)}</ul>
       </Panel>
       <Panel title={`Community engagement: ${person.engagement.filter((item) => item.status === 'attended').length} attended`} actions={person.canEdit && me.can.record_attendance && button('Record event activity', 'event')}>
         {person.engagement.length === 0 && <Quiet>No event activity recorded.</Quiet>}
-        <ul className={styles.rows}>{person.engagement.map((item) => <li key={item.id}><span className={styles.grow}>{item.event.title}<span className={styles.sub}>{dayText(item.event.date)}{item.evidence && ` · ${item.evidence}`}</span></span><State tone={item.status === 'attended' ? 'live' : undefined}>{ENGAGEMENT_LABELS[item.status]}</State></li>)}</ul>
+        <ul className={styles.rows}>{person.engagement.map((item) => <li key={item.id}><span className={styles.grow}>{item.event.title}<span className={styles.sub}>{dayText(item.event.date)}{item.evidence && ` · ${item.evidence}`}</span></span><State tone={engagementTone[item.status]}>{ENGAGEMENT_LABELS[item.status]}</State></li>)}</ul>
       </Panel>
       {open && (
         <>
