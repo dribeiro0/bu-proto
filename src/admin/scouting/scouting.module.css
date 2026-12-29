@@ -28,6 +28,7 @@
 .name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
 .quiet .name, .facts .name, .note .name { text-decoration: underline; text-decoration-color: var(--edge-hover); text-underline-offset: 3px; }
+@media (min-width: 761px) { .tight th:not(:first-child, :last-child), .tight td:not(:first-child, :last-child) { padding-inline: 8px; } }
 .line { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .once { white-space: nowrap; }
 .small { display: flex; align-items: center; gap: 8px; min-width: 88px; }

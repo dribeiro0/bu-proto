@@ -100,7 +100,7 @@ function Records({ list, team }: { list: 'builders' | 'prospects' | 'campus'; te
         {data?.items.length === 0 ? (
           <div className={ui.empty}><h2>{filtered ? 'No matching records' : team ? 'Nothing here yet' : 'Nothing of yours yet'}</h2>{filtered ? <button type="button" className={ui.button} onClick={reset}>Reset filters</button> : <p>{team ? 'Use Add record to start.' : 'Use Add record, or claim someone from Everyone’s.'}</p>}</div>
         ) : (
-          <table className={ui.table}>
+          <table className={`${ui.table} ${styles.tight}`}>
             <thead><tr>{(campus ? ['Organization or collaboration', 'Stage', 'Linked', 'Next step', 'Scout'] : ['Name', 'Stage', 'Fit', kind === 'builder' ? 'Attended' : 'Opportunities', 'Next step', 'Scout']).map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
             <tbody>{data?.items.map((row) => ('personId' in row ? <Person key={row.trackId} row={row} /> : <Campus key={row.id} row={row} />))}</tbody>
           </table>
