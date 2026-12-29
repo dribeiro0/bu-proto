@@ -10,6 +10,7 @@
     "lint": "oxlint",
     "test": "node --import ./worker/test/register.mjs --test \"src/**/*.test.ts\" \"worker/**/*.test.ts\"",
     "test:e2e": "playwright test",
+    "demo:scouting": "node e2e/demo.mjs",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply DB --local",
