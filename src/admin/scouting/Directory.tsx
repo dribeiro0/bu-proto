@@ -33,7 +33,8 @@ function Body() {
   const fallback: List = scout ? 'builders' : me.checkin ? 'engagement' : 'opportunities'
   const wanted = get('list') as List
   const list: List = LISTS.includes(wanted) && (scout || wanted === 'engagement' || wanted === 'opportunities') ? wanted : fallback
-  const team = get('scope') === 'team'
+  // Whoever leads looks after everyone, so they start there. A scout starts with their own.
+  const team = (get('scope') || (me.can.see_all ? 'team' : 'mine')) === 'team'
   const activity = list === 'engagement' || list === 'opportunities'
   // Filters belong to one list, so switching starts fresh.
   const go = (next: string) => set({ list: next, q: null, stage: null, source: null, evidence: null, identity: null, sort: null, profile: null, more: null, kind: null, page: null, event: null, status: null, archived: null })
@@ -44,7 +45,7 @@ function Body() {
       {scout && (
         <div className={styles.top}>
           <Tabs label="Directory" value={activity ? 'activity' : list} onChange={(next) => go(next === 'activity' ? 'engagement' : next)} options={[['builders', 'Builders'], ['prospects', 'Prospects'], ['campus', 'Campus & collaborations'], ['activity', 'Engagement & opportunities']]} />
-          <Tabs label="Whose" value={team ? 'team' : 'mine'} onChange={(next) => set({ scope: next === 'team' ? 'team' : null, page: null })} options={[['mine', 'Mine'], ['team', 'Everyone’s']]} />
+          <Tabs label="Whose" value={team ? 'team' : 'mine'} onChange={(next) => set({ scope: next, page: null })} options={[['mine', 'Mine'], ['team', 'Everyone’s']]} />
         </div>
       )}
       {scout && activity && <Tabs label="Activity" value={list as 'engagement' | 'opportunities'} onChange={go} options={[['engagement', 'Attendance & engagement'], ['opportunities', 'Opportunities']]} />}

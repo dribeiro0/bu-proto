@@ -7,7 +7,7 @@ import { Objectives, TargetForm } from './Dashboard'
 import { RequestForm } from './forms'
 import { cardStats } from './helpers'
 import { dayText, send, todayIn, useMe, useParams, useScouting } from './lib'
-import { Act, Drawer, Form, Panel, Problem, Quiet, State, Stats, Tabs } from './parts'
+import { Act, Avatar, Drawer, Form, Panel, Problem, Quiet, State, Stats, Tabs } from './parts'
 import { ScoutingPage } from './ScoutingPage'
 import styles from './scouting.module.css'
 import { requestTone, stageTone } from './tones'
@@ -31,18 +31,8 @@ function Body() {
   const waiting = requests.data?.items.filter((item) => item.steps.length > 0).length ?? 0
   return (
     <>
-      <div className={styles.top}><span className={ui.dim}>{scouts.data && `${scouts.data.items.length} on the scouting team`}</span><button type="button" className={ui.primary} onClick={() => setAsking('')}>Request help</button></div>
+      <div className={styles.top}><span className={ui.dim}>What the team needs from each other, then who’s on it</span><button type="button" className={ui.primary} onClick={() => setAsking('')}>Request help</button></div>
       <Problem>{scouts.error?.message ?? requests.error?.message}</Problem>
-      {scouts.data?.items.length === 0 && <div className={ui.empty}><h2>No scouts yet</h2><p>A president makes someone a scout on the Roles page.</p></div>}
-      <div className={styles.two}>
-        {scouts.data?.items.map((card) => (
-          <Panel key={card.scout.email} title={card.scout.name} actions={<button type="button" className={`${ui.button} ${ui.small}`} onClick={() => set({ scout: card.scout.email })}>View scout<span className={ui.srOnly}> {card.scout.name}</span></button>}>
-            <Quiet>{card.role === 'head' ? 'Head of Scouting' : 'Talent scout'}{card.headline && ` · ${card.headline}`}</Quiet>
-            <dl className={styles.facts}><dt>Builders</dt><dd>{card.builders}</dd><dt>Prospects</dt><dd>{card.prospects}</dd><dt>Campus</dt><dd>{card.campus}</dd><dt>Open requests</dt><dd>{card.openRequests}</dd>{card.progress && <><dt>{METRIC_LABELS[card.progress.metric]}</dt><dd>{card.progress.actual}{card.progress.target !== null && ` of ${card.progress.target}`} this month</dd></>}</dl>
-            <div className={styles.actions}><button type="button" className={`${ui.ghost} ${ui.small}`} onClick={() => setAsking(card.scout.email)}>Request help</button></div>
-          </Panel>
-        ))}
-      </div>
       <Panel title="Requests and handoffs" actions={<Tabs label="Requests" value={box} onChange={(value) => set({ box: value === 'all' ? null : value }, true)} options={[['all', 'All'], ['incoming', 'Incoming'], ['sent', 'Sent']]} />}>
         {requests.data?.items.length === 0 ? <Quiet>No requests in this view.</Quiet> : <Quiet>{waiting} open. Only the two people in one, and the Head of Scouting, can see it.</Quiet>}
         <ul className={styles.rows}>{requests.data?.items.map((item) => (
@@ -59,11 +49,36 @@ function Body() {
           <article key={note.id} className={styles.note}><p className={styles.body}>{note.body}</p><span className={styles.sub}>{note.by.name}, {formatRelative(note.at)}</span>{note.canEdit && <Act done="Removed" work={(key) => send('DELETE', `/posts/${note.id}`, undefined, key).then(reload)}>Remove</Act>}</article>
         ))}
       </Panel>
+      <section aria-label="Scouting team">
+        <div className={styles.head}><h2>Scouting team</h2><span className={ui.dim}>{scouts.data && `${scouts.data.items.length} ${scouts.data.items.length === 1 ? 'person' : 'people'}`}</span></div>
+        <div className={ui.panelFlush}>
+          {scouts.data?.items.length === 0 ? <div className={ui.empty}><h2>No scouts yet</h2><p>A president makes someone a scout on the Roles page.</p></div> : (
+            <table className={ui.table}>
+              <thead><tr>{['Name', 'Builders', 'Prospects', 'Campus', 'Open requests', 'This month'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
+              <tbody>{scouts.data?.items.map((card) => <Row key={card.scout.email} card={card} />)}</tbody>
+            </table>
+          )}
+        </div>
+      </section>
       {asking !== null && <RequestForm to={asking || undefined} onDone={reload} onClose={() => setAsking(null)} />}
       {noting && <Form title="Add team note" submit="Post note" done="Posted" fields={[{ key: 'body', label: 'Note', type: 'area' }]} note="Every scout reads these. Keep what’s private about a person on their record." onSave={(values, key) => send('POST', '/posts', { ...values, kind: 'team_note' }, key).then(reload)} onClose={() => setNoting(false)} />}
       {get('scout') && <Profile key={get('scout')} email={get('scout')} onAsk={setAsking} onClose={() => set({ scout: null })} />}
       {Number(get('request')) > 0 && <Request key={get('request')} id={Number(get('request'))} onClose={() => { set({ request: null }); reload() }} />}
     </>
+  )
+}
+
+/** One scout, in the Team page's style. The whole row opens them. */
+function Row({ card }: { card: ScoutCard }) {
+  return (
+    <tr>
+      <td><span className={styles.who}><Avatar name={card.scout.name} /><span><Link className={ui.rowTitle} to={`?scout=${encodeURIComponent(card.scout.email)}`}>{card.scout.name}</Link><span className={styles.sub}>{card.role === 'head' ? 'Head of Scouting' : 'Talent scout'}{card.headline && ` · ${card.headline}`}</span></span></span></td>
+      <td data-label="Builders">{card.builders}</td>
+      <td data-label="Prospects">{card.prospects}</td>
+      <td data-label="Campus">{card.campus}</td>
+      <td data-label="Open requests">{card.openRequests > 0 ? <State tone="wait">{card.openRequests}</State> : <span className={ui.dim}>None</span>}</td>
+      <td data-label="This month">{card.progress && <>{card.progress.actual}{card.progress.target !== null && ` of ${card.progress.target}`}<span className={styles.sub}>{METRIC_LABELS[card.progress.metric].toLowerCase()}</span></>}</td>
+    </tr>
   )
 }
 

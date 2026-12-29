@@ -20,6 +20,8 @@ const team = [
   ['publisher', 'Pia Novak', 'team', '', 'publisher'],
   ['admin', 'Ada Park', 'admin', '', ''],
   ['plain', 'Pat Moss', 'team', '', ''],
+  ['cleo', 'Cleo Marsh', 'team', 'scout', ''],
+  ['dev', 'Dev Shah', 'team', 'scout', ''],
 ]
 const day = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
 const sql = [
@@ -29,6 +31,7 @@ const sql = [
     `INSERT INTO admin_sessions (token_hash, email, google_sub, name, expires_at) VALUES ('${createHash('sha256').update(`e2e-${id}`).digest('hex')}', '${id}@example.com', 'e2e-${id}', '${name}', datetime('now', '+7 days'));`,
     ...(scouting || content ? [`INSERT INTO roles (id, title, tier, scouting, content_access, published) VALUES (${900 + index}, 'E2E ${id}', 'team', '${scouting}', '${content}', 0);`, `INSERT INTO role_holders (role_id, email) VALUES (${900 + index}, '${id}@example.com');`] : []),
   ]),
+  ...[['ana', 'Founders and hackathon regulars'], ['ben', 'Developer tools and open source'], ['cleo', 'Campus clubs and content'], ['dev', 'Hardware and robotics']].map(([id, line]) => `INSERT INTO profiles (email, headline, updated_by) VALUES ('${id}@example.com', '${line}', 'e2e');`),
   ...[[-7, 1], [-1, 2], [6, 3]].map(([days, n]) => `INSERT INTO events (kind, title, date, time, place, placeholder) VALUES ('Build Night', 'Spring Build Night ${n}', '${day(days)}', '6 PM', 'Spark!', 0);`),
   `INSERT INTO orgs (name, kind, created_by) VALUES ('Student Robotics Society', 'campus', 'e2e');`,
   `INSERT INTO members (name, email, year, track, unsubscribe_token) VALUES ('Maya Brooks', 'maya@example.com', 'Junior', 'Founder', 'e2e-maya');`,

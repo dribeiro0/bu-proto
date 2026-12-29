@@ -16,7 +16,9 @@ import {
   type TargetCard,
 } from '../../../shared/scouting'
 import ui from '../admin.module.css'
+import { ActivityIcon, AlertIcon, CalendarIcon, CheckIcon, CodeIcon, PeopleIcon, PersonIcon, PipelineIcon, RocketIcon, SendIcon, TrophyIcon } from '../components/icons'
 import { formatRelative } from '../lib/format'
+import type { Icon } from '../nav'
 import { TaskForm } from './forms'
 import { cardStats, mateOptions, useMates } from './helpers'
 import { dayText, monthsAround, monthText, send, todayIn, useMe, useParams, useScouting } from './lib'
@@ -72,13 +74,10 @@ function Body() {
       {team ? (
         <>
           <div className={styles.two}>
-            <Panel title="Builder outreach"><Bars counts={board.pipeline?.builder ?? {}} stages={BUILDER_STAGES} list="builders" /></Panel>
-            <Panel title="Prospect development"><Bars counts={board.pipeline?.prospect ?? {}} stages={PROSPECT_STAGES} list="prospects" /></Panel>
+            <Pipeline board={board} />
+            <Outcomes board={board} team />
           </div>
-          <Outcomes board={board} team />
-          <Objectives title="Team assignments" items={board.objectives} month={month} reload={changed} />
-          <Focus items={board.focus} month={month} reload={changed} />
-          <ReportPanel schedules={board.reports} reload={changed} />
+          <More board={board} month={month} reload={changed} />
         </>
       ) : (
         <div className={styles.two}>
@@ -168,15 +167,33 @@ function Proposals({ board, reload }: { board: Dashboard; reload: () => void }) 
   )
 }
 
-const KIND: Record<QueueKind, string> = { task: 'Next step', trov: 'Trov', meeting: 'Meeting', missing_step: 'Set a next step', unassigned: 'Unassigned', request: 'Request', opportunity: 'Opportunity', content: 'Content', event: 'Event', objective: 'Objective', target: 'Target' }
+/** What each thing on the queue is: its own icon and color, so a glance down the list tells them apart. */
+const KIND: Record<QueueKind, [label: string, icon: Icon]> = {
+  task: ['Next step', CheckIcon],
+  trov: ['Trov', CodeIcon],
+  meeting: ['Meeting', PeopleIcon],
+  missing_step: ['Set a next step', AlertIcon],
+  unassigned: ['Unassigned', PersonIcon],
+  request: ['Request', SendIcon],
+  opportunity: ['Opportunity', RocketIcon],
+  content: ['Content', TrophyIcon],
+  event: ['Event', CalendarIcon],
+  objective: ['Objective', PipelineIcon],
+  target: ['Target', ActivityIcon],
+}
+function Kind({ kind }: { kind: QueueKind }) {
+  const [label, Mark] = KIND[kind]
+  return <span className={styles.kind} data-kind={kind}><Mark />{label}</span>
+}
 function Queue({ items, team, reload }: { items: QueueItem[]; team: boolean; reload: () => void }) {
   const [adding, setAdding] = useState(false)
   const [all, setAll] = useState(false)
-  const shown = all ? items : items.slice(0, 12)
+  const few = team ? 5 : 8
+  const shown = all ? items : items.slice(0, few)
   return (
     <Panel
       title={team ? 'Overall work queue' : 'Your work queue'}
-      actions={<><button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setAdding(true)}>Add work</button>{!team && <Link className={`${ui.ghost} ${ui.small}`} to="/admin/scouting/directory">View my directory</Link>}</>}
+      actions={<><button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setAdding(true)}>Add work</button>{!team && <Link className={`${ui.ghost} ${ui.small}`} to="/admin/scouting/directory?scope=mine">View my directory</Link>}</>}
     >
       {items.length === 0 && <Quiet>Nothing waiting. Next steps, requests, reviews and due dates land here by themselves.</Quiet>}
       <ul className={styles.rows}>
@@ -188,14 +205,37 @@ function Queue({ items, team, reload }: { items: QueueItem[]; team: boolean; rel
             </div>
             {item.dueOn && <span className={item.overdue ? styles.late : ui.dim}>{item.overdue ? 'Overdue, ' : ''}{dayText(item.dueOn)}</span>}
             {team && <span className={ui.dim}>{item.owner?.name ?? 'Nobody yet'}</span>}
-            <State tone={item.overdue ? 'bad' : ['request', 'opportunity', 'content', 'unassigned'].includes(item.kind) ? 'wait' : 'none'}>{KIND[item.kind]}</State>
-            {item.task && <Act done="Done" title={`Mark “${item.title}” done`} work={(key) => send('PATCH', `/tasks/${item.task!.id}`, { version: item.task!.version, done: true }, key).then(reload)}>Done</Act>}
+            <Kind kind={item.kind} />
+            <span className={styles.slot}>{item.task && <Act done="Done" title={`Mark “${item.title}” done`} work={(key) => send('PATCH', `/tasks/${item.task!.id}`, { version: item.task!.version, done: true }, key).then(reload)}>Done</Act>}</span>
           </li>
         ))}
       </ul>
-      {items.length > 12 && <button type="button" className={`${ui.ghost} ${ui.small}`} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${items.length}`}</button>}
+      {items.length > few && <button type="button" className={`${ui.ghost} ${ui.small}`} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${items.length}`}</button>}
       {adding && <TaskForm onDone={reload} onClose={() => setAdding(false)} />}
     </Panel>
+  )
+}
+
+/** Where everyone is, one track at a time. */
+function Pipeline({ board }: { board: Dashboard }) {
+  const [track, setTrack] = useState<'builder' | 'prospect'>('builder')
+  const builder = track === 'builder'
+  return (
+    <Panel title={builder ? 'Builder outreach' : 'Prospect development'} actions={<Tabs label="Track" value={track} onChange={setTrack} options={[['builder', 'Builders'], ['prospect', 'Prospects']]} />}>
+      <div><Bars counts={board.pipeline?.[track] ?? {}} stages={builder ? BUILDER_STAGES : PROSPECT_STAGES} list={`${track}s`} /></div>
+    </Panel>
+  )
+}
+
+/** The parts of running the team that aren't needed on every visit, one at a time. */
+function More({ board, month, reload }: { board: Dashboard; month: string; reload: () => void }) {
+  const [tab, setTab] = useState<'assignments' | 'focus' | 'reports'>('assignments')
+  const open = board.objectives.filter((item) => !item.done).length
+  return (
+    <section aria-label="Running the team" className={styles.stack}>
+      <Tabs label="Running the team" value={tab} onChange={setTab} options={[['assignments', open ? `Assignments (${open})` : 'Assignments'], ['focus', 'Monthly focus'], ['reports', 'Reports']]} />
+      {tab === 'assignments' ? <Objectives title="Team assignments" items={board.objectives} month={month} reload={reload} /> : tab === 'focus' ? <Focus items={board.focus} month={month} reload={reload} /> : <ReportPanel schedules={board.reports} reload={reload} />}
+    </section>
   )
 }
 
@@ -213,11 +253,11 @@ function Bars({ counts, stages, list }: { counts: Record<string, number>; stages
 
 function Outcomes({ board, team }: { board: Dashboard; team?: boolean }) {
   const { attendance, returning, openOpportunities, connections } = board.outcomes
-  const scope = team ? '&scope=team' : ''
+  const scope = team ? '&scope=team' : '&scope=mine'
   const rows = [['Event attendance', attendance], ['Returning builders', returning], ['Open support opportunities', openOpportunities], ['Confirmed connections', connections]] as const
   return (
     <Panel
-      title={team ? 'Team engagement and opportunity outcomes' : 'Your outcomes'}
+      title={team ? 'Outcomes so far' : 'Your outcomes'}
       actions={<><Link className={`${ui.ghost} ${ui.small}`} to={`/admin/scouting/directory?list=engagement${scope}`}>Attendance</Link><Link className={`${ui.ghost} ${ui.small}`} to={`/admin/scouting/directory?list=opportunities${scope}`}>Opportunities</Link></>}
     >
       <ul className={styles.rows}>{rows.map(([label, value]) => <li key={label}><span className={styles.grow}>{label}</span><b className={ui.num}>{value}</b></li>)}</ul>

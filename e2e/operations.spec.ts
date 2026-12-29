@@ -67,6 +67,7 @@ test('the Head runs the team view: targets, announcements, settings and a report
   await dialog(page, 'Post announcement').getByLabel('Message').fill('Meaningful conversations first.')
   await dialog(page, 'Post announcement').getByRole('button', { name: 'Post' }).click()
   await expect(page.getByRole('heading', { name: 'Spring scouting priorities' })).toBeVisible()
+  await page.getByRole('button', { name: 'Reports', exact: true }).click()
   await page.getByRole('button', { name: 'Delivery settings' }).first().click()
   const schedule = dialog(page, 'Weekly digest')
   await schedule.getByLabel('Add someone by portal email').fill('board@example.com')
