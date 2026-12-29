@@ -244,7 +244,6 @@ export function Objectives({ title, items, month, reload, assignTo }: { title: s
       </ul>
       {adding && (
         <Form
-          key={mates.length}
           title="Create objective"
           submit="Create"
           done="Created"

@@ -41,7 +41,6 @@ export function AddRecord({ onClose }: { onClose: () => void }) {
   ]
   return (
     <Form
-      key={`${type}${mates.length > 0}`}
       title="Add record"
       submit="Add"
       fields={fields}
@@ -119,7 +118,7 @@ export function RequestForm({ to, record, type = 'general', onDone, onClose }: {
   const [recipient, setRecipient] = useState(to ?? '')
   const mine = useScouting<{ items: { kind: RecordRef['kind']; id: number; label: string }[] }>('/records').data?.items ?? []
   const theirs = useScouting<{ items: { kind: RecordRef['kind']; id: number; label: string }[] }>(recipient ? `/records?owner=${encodeURIComponent(recipient)}` : null).data?.items ?? []
-  const choices = (items: typeof mine) => items.map((item) => [`${item.kind}:${item.id}`, item.label] as const)
+  const choices = (items: typeof mine) => items.filter((item) => !(record && item.kind === record.kind && item.id === record.id)).map((item) => [`${item.kind}:${item.id}`, item.label] as const)
   const ref = (value: Values[string]) => {
     const [kind, id] = text(value).split(':')
     return id ? { kind, id: Number(id) } : null
@@ -152,7 +151,6 @@ export function EngagementForm({ person, eventId, current, onDone, onClose }: { 
   const people = useScouting<{ items: { id: number; name: string }[] }>(person ? null : '/people/mine').data?.items ?? []
   return (
     <Form
-      key={`${events.length}${people.length}`}
       title={person ? `Event activity: ${person.name}` : 'Record engagement'}
       submit="Save"
       done="Saved"

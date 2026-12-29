@@ -11,7 +11,6 @@ export function NewContent({ about, nomination, trov, onDone, onClose }: { about
   const social = (values: Values) => values.kind !== 'win_nomination'
   return (
     <Form
-      key={`${people.length}${events.length}`}
       title={nomination ? `Nominate ${about?.name ?? 'a builder'}` : trov ? 'Link Trov artifact' : 'Submit content'}
       submit="Submit for review"
       done="Submitted for review"

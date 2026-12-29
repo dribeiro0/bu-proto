@@ -170,11 +170,15 @@ export function Form({ title, submit, fields, initial = {}, note, done, onSave, 
 }) {
   const toast = useToast()
   const save = useSave()
-  const [values, setValues] = useState<Values>(() => Object.fromEntries(fields.map((field) => [field.key, initial[field.key] ?? (field.type === 'check' ? false : field.options ? field.options[0]?.[0] ?? '' : '')])))
+  // Only what's been touched is kept, so menus that load late, or fields that come and go, never lose what was typed.
+  const [touched, setTouched] = useState<Values>({})
+  const values: Values = Object.fromEntries(
+    fields.map((field) => [field.key, touched[field.key] ?? initial[field.key] ?? (field.type === 'check' ? false : (field.options?.[0]?.[0] ?? ''))]),
+  )
   const shown = fields.filter((field) => !field.when || field.when(values))
   const known = new Set(shown.map((field) => field.key))
   const loose = Object.entries(save.issues).filter(([key]) => !known.has(key)).map(([, text]) => text)
-  const set = (key: string) => (value: Values[string]) => setValues((prev) => ({ ...prev, [key]: value }))
+  const set = (key: string) => (value: Values[string]) => setTouched((prev) => ({ ...prev, [key]: value }))
   return (
     <FormDialog
       open
