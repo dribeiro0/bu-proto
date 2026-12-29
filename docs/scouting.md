@@ -58,7 +58,7 @@ Scouting keeps no people of its own. Each person is their one row in People, and
 
 Built to fit it, and checked on every pull request (`npm run limits:scouting`). The limits that matter are 10 ms of CPU a request, 5 million rows read and 100,000 written a day.
 
-- Every request uses under 5 ms, long imports and report runs included.
+- Every request used about 5 ms or less on a laptop, imports included. Cloudflare's own number shows in its dashboard once it's live.
 - A busy day (15 scouts, about 1,400 requests) reads 35% of the day's rows with 300 people in Scouting, 45% with 500 and 63% with 1,000. The rest of the site shares that allowance, so look again at around 1,000.
 - Files are read in the browser and saved 20 rows at a time. Reports go out 10 emails an hour. Both carry on where they stopped.
 - The site still has one Cron Trigger, now hourly. The daily imports keep their 09:17 UTC run to themselves; Scouting has the other hours.
