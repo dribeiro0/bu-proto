@@ -34,6 +34,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Fits Cloudflare's free plan
+        run: npm run limits:scouting
+
       - name: Build
         run: npm run build
 

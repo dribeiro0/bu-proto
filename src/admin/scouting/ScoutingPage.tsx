@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import type { NotificationView } from '../../../shared/scouting'
 import ui from '../admin.module.css'
@@ -18,11 +18,15 @@ export function ScoutingPage({ children, needs = (me) => me.role !== null }: { c
   // Someone's page in People sends them here to be added. Kept out of the address: it's a name.
   const location = useLocation()
   const navigate = useNavigate()
-  const sent = (location.state as { add?: PickedPerson } | null)?.add ?? null
+  const [sent, setSent] = useState(() => (location.state as { add?: PickedPerson } | null)?.add ?? null)
   const [adding, setAdding] = useState(sent !== null)
+  // Taken once: going Back or reloading later shouldn't open the form again.
+  useEffect(() => {
+    if (location.state) void navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+  }, [location, navigate])
   const close = () => {
     setAdding(false)
-    if (sent) void navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+    setSent(null)
   }
   return (
     <div className={ui.page}>
