@@ -6,6 +6,7 @@ import { matchesQuery } from '../../lib/people.ts'
 import { campusEditSql, campusFor, campusMineSql, notFound, personSql, requireCan, requireScout } from '../../lib/scouting/access.ts'
 import type { Change } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
+import { ensureContact } from '../../lib/scouting/people.ts'
 import { CONVERSATION_SELECT, toConversations, toHistory, toTask, type ConversationRow, type HistoryDbRow, type TaskRow } from '../../lib/scouting/rows.ts'
 import { assertAssignable } from '../../lib/scouting/team.ts'
 import { afterMove, ownerChange } from '../../lib/scouting/transfers.ts'
@@ -222,11 +223,11 @@ app.post('/campus/:id/links', async (c) => {
   if ('orgId' in input) {
     if (row.kind === 'organization') throw new ApiError(422, 'Only a collaboration brings organizations together.')
     commit.first('INSERT INTO campus_orgs (relationship_id, org_id) VALUES (?, ?)', [row.id, input.orgId], change('org_linked'))
-  } else if ('personId' in input) {
+  } else if ('personKey' in input) {
     // Someone the viewer can pick out of People already, whether or not they're scouted.
     commit.first(
       `INSERT INTO campus_people (relationship_id, contact_id, part) VALUES (?, ?, ?) ON CONFLICT (relationship_id, contact_id) DO UPDATE SET part = excluded.part, ended_on = NULL`,
-      [row.id, input.personId, input.part],
+      [row.id, await ensureContact(ctx.db, input.personKey, ctx.me), input.part],
       change('person_linked'),
     )
   } else if ('eventId' in input) commit.first('INSERT INTO campus_events (relationship_id, event_id) VALUES (?, ?)', [row.id, input.eventId], change('event_linked'))

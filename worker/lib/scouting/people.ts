@@ -19,6 +19,17 @@ export async function contactFor(db: D1Database, key: string): Promise<{ contact
   return { contactId: id, member: null }
 }
 
+/** The same, making the contact when a member has none yet: the way an event's guests already do it. */
+export async function ensureContact(db: D1Database, key: string, by: string): Promise<number> {
+  const { contactId, member } = await contactFor(db, key)
+  if (contactId !== null) return contactId
+  const row = await db
+    .prepare(`INSERT INTO contacts (name, email, created_by, member_id, member_linked_by, member_linked_at) VALUES (?, ?, ?, ?, ?, datetime('now')) RETURNING id`)
+    .bind(member!.name, member!.email, by, member!.id, by)
+    .first<{ id: number }>()
+  return row!.id
+}
+
 /**
  * Take someone's scouting away: every track with its notes, scores and history, and their events.
  * Past totals keep their numbers, with nothing left that says whose they were.

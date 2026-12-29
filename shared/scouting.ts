@@ -273,10 +273,12 @@ const optionalUrl = z.union([z.literal(''), webAddress]).default('')
 const id = z.number().int().positive()
 export const monthInput = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Pick a month')
 const version = z.number().int().positive()
+/** Someone in People: a member ("m12") or a contact ("c4"). */
+const personKey = z.string().regex(/^[mc]\d+$/, 'Pick someone')
 
 export const addPersonInput = z.strictObject({
   /** Someone already in People ("m12", "c4"). Without it, name makes a new contact. */
-  personKey: z.string().regex(/^[mc]\d+$/).optional(),
+  personKey: personKey.optional(),
   name: optional(120),
   email: z.union([z.literal(''), z.string().trim().toLowerCase().pipe(z.email('Not an email address').max(254))]).default(''),
   url: optionalUrl,
@@ -373,7 +375,7 @@ export const campusPatch = z.strictObject({
 })
 export const campusLinkInput = z.union([
   z.strictObject({ orgId: id }),
-  z.strictObject({ personId: id, part: line(80) }),
+  z.strictObject({ personKey, part: line(80) }),
   z.strictObject({ eventId: id }),
   z.strictObject({ scoutEmail: teammate }),
 ])
@@ -393,7 +395,7 @@ export const checkinInput = z.strictObject({
   closed: z.boolean().default(false),
 })
 export const walkInInput = z.strictObject({ name: line(120), email: z.union([z.literal(''), z.string().trim().toLowerCase().pipe(z.email('Not an email address').max(254))]).default(''), evidence: line(400) })
-export const identifyInput = z.union([z.strictObject({ rowId: id, contactId: id }), z.strictObject({ rowId: id, addToPeople: z.literal(true) })])
+export const identifyInput = z.union([z.strictObject({ rowId: id, personKey }), z.strictObject({ rowId: id, addToPeople: z.literal(true) })])
 export const importInput = z.strictObject({ source: z.enum(['site', 'luma', 'google_form']), csv: z.string().max(1_500_000, 'That file is too big').default(''), preview: z.boolean().default(true) })
 /** What a form's script sends for each answer (docs/scouting.md). */
 export const checkinHookInput = z.strictObject({
@@ -999,11 +1001,4 @@ export interface NotificationView {
   to: string
   read: boolean
   at: string
-}
-export interface PersonMatch {
-  key: string
-  contactId: number | null
-  name: string
-  email: string
-  member: boolean
 }

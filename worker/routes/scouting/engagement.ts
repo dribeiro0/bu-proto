@@ -18,6 +18,7 @@ import { lit, mineSql, notFound, personDetailSql, personSql, requireCan, scoutin
 import { Matcher, onTheDay, readExport, type Incoming, type Match } from '../../lib/scouting/attendance.ts'
 import { Commit } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
+import { ensureContact } from '../../lib/scouting/people.ts'
 import { engagementSelect, toEngagement, type EngagementRow } from '../../lib/scouting/rows.ts'
 import type { AppEnv } from '../../types.ts'
 
@@ -301,7 +302,8 @@ app.post('/events/:id/identify', async (c) => {
       .first(`INSERT INTO contacts (name, email, kind, created_by) VALUES (?, ?, 'lead', ?)`, [row.walk_in_label, row.walk_in_email, ctx.me], { entity: 'person', action: 'added' })
       .and(`UPDATE event_participation SET contact_id = ${commit.newId}, walk_in_label = '', walk_in_email = NULL, version = version + 1 WHERE id = ? AND version = ? AND ${commit.gate}`, [row.id, row.version])
   } else {
-    const there = await ctx.db.prepare('SELECT id FROM event_participation WHERE event_id = ? AND contact_id = ?').bind(event.id, input.contactId).first<{ id: number }>()
+    const contactId = await ensureContact(ctx.db, input.personKey, ctx.me)
+    const there = await ctx.db.prepare('SELECT id FROM event_participation WHERE event_id = ? AND contact_id = ?').bind(event.id, contactId).first<{ id: number }>()
     const change = { entity: 'engagement' as const, id: there?.id ?? row.id, action: 'identified' }
     if (there) {
       // They were already on the event: what the walk-in row knew moves over, and the spare row goes.
@@ -322,8 +324,8 @@ app.post('/events/:id/identify', async (c) => {
         .and(`DELETE FROM event_participation WHERE id = ? AND ${commit.gate}`, [row.id])
     } else {
       commit.first(
-        `UPDATE event_participation SET contact_id = ?, walk_in_label = '', walk_in_email = NULL, credited_email = ${CREDIT(String(input.contactId))}, version = version + 1 WHERE id = ? AND version = ?`,
-        [input.contactId, row.id, row.version],
+        `UPDATE event_participation SET contact_id = ?, walk_in_label = '', walk_in_email = NULL, credited_email = ${CREDIT(String(contactId))}, version = version + 1 WHERE id = ? AND version = ?`,
+        [contactId, row.id, row.version],
         change,
       )
     }
@@ -336,8 +338,8 @@ app.post('/events/:id/identify', async (c) => {
 app.post('/events/:id/imports/:row', async (c) => {
   const ctx = await scouting(c)
   const event = await openSheet(ctx, idParam(c))
-  const body = (await c.req.json().catch(() => ({}))) as { contactId?: unknown }
-  const contactId = Number.isInteger(body.contactId) ? (body.contactId as number) : null
+  const body = (await c.req.json().catch(() => ({}))) as { personKey?: unknown }
+  const contactId = typeof body.personKey === 'string' && /^[mc]\d+$/.test(body.personKey) ? await ensureContact(ctx.db, body.personKey, ctx.me) : null
   const row = await ctx.db
     .prepare(`SELECT * FROM event_import_rows WHERE id = ? AND event_id = ? AND status = 'unclear'`)
     .bind(idParam(c, 'row'), event.id)

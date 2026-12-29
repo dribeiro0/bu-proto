@@ -44,7 +44,7 @@ test('the check-in form and Luma land on one row per person, however often theyâ
   // Found out who Sam was: the rows combine if Sam was already on it.
   const sam = await person(ana, ['builder'], { name: 'Sam I' })
   const walkIn = rows.find((entry: { unidentified: string | null }) => entry.unidentified)
-  ok(await community.post(`/events/${night}/identify`, { rowId: walkIn.id, contactId: maya.id }))
+  ok(await community.post(`/events/${night}/identify`, { rowId: walkIn.id, personKey: `c${maya.id}` }))
   assert.equal(count('SELECT COUNT(*) FROM event_participation'), 1)
   assert.ok(sam)
   exec("UPDATE contacts SET email = NULL WHERE email = 'maya@bu.edu'")
@@ -224,7 +224,7 @@ test('uploads are off without a private bucket; with one, files are checked and 
   const files = new Map<string, Uint8Array>()
   const bucket = {
     put: async (key: string, body: ReadableStream) => (files.set(key, new Uint8Array(await new Response(body).arrayBuffer())), { size: files.get(key)!.length }),
-    get: async (key: string) => (files.has(key) ? { body: new Blob([files.get(key)! as BlobPart]).stream(), size: files.get(key)!.length, httpMetadata: { contentType: 'image/png' } } : null),
+    get: async (key: string) => (files.has(key) ? { body: new Blob([files.get(key)! as unknown as ArrayBuffer]).stream(), size: files.get(key)!.length, httpMetadata: { contentType: 'image/png' } } : null),
     delete: async (key: string) => void files.delete(key),
   }
   const { ana, ben, anon, reviewer, plain, env } = await scoutingTeam()
@@ -410,7 +410,7 @@ test('campus: an org is reused, one relationship each, several scouts, and unsco
   assert.equal((await ben.post('/campus', { kind: 'organization', orgId: item.orgId })).status, 409)
   const maya = await person(ana)
   const joint = ok(await ana.post('/campus', { kind: 'collaboration', title: 'Joint night', nextStep: 'Book a room' }), 201).item
-  for (const link of [{ orgId: item.orgId }, { personId: maya.id, part: 'Builder' }, { scoutEmail: 'ben@proto.test' }]) ok(await ana.post(`/campus/${joint.id}/links`, link), 201)
+  for (const link of [{ orgId: item.orgId }, { personKey: `c${maya.id}`, part: 'Builder' }, { scoutEmail: 'ben@proto.test' }]) ok(await ana.post(`/campus/${joint.id}/links`, link), 201)
   assert.equal(ok(await ben.patch(`/campus/${joint.id}`, { version: 1, stage: 'connected' })).item.stage, 'connected')
   assert.deepEqual(ok(await ana.get(`/campus/${item.id}`)).item.collaborations, [{ id: joint.id, title: 'Joint night' }])
   assert.equal((await ben.patch(`/campus/${item.id}`, { version: 1, stage: 'talking' })).status, 403)

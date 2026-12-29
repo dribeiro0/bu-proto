@@ -11,6 +11,7 @@ import { LogInteraction } from '../components/LogInteraction'
 import { MakeIntro } from '../components/MakeIntro'
 import { PlusIcon } from '../components/icons'
 import { PageHeader } from '../components/PageHeader'
+import { useGated } from '../lib/access'
 import { useToast } from '../lib/toast'
 import styles from './crm/crm.module.css'
 import { formatAt, initials, isoOf, KIND_TONE, teammate } from './crm/format'
@@ -143,7 +144,7 @@ function Detail({ person, reload }: { person: PersonDetail; reload: () => void }
                 ) : person.title ? (
                   `${person.title} · `
                 ) : null}
-                <a href={`mailto:${person.email}`}>{person.email}</a>
+                {person.email ? <a href={`mailto:${person.email}`}>{person.email}</a> : 'No email yet'}
                 {person.unsubscribed && <span className={ui.flagSample}> · Unsubscribed from list email</span>}
               </p>
             </div>
@@ -472,6 +473,7 @@ function EditPerson({
   onSaved: () => void
   onDelete: () => void
 }) {
+  const gated = useGated()
   const toast = useToast()
   const team = useTeam()
   const isMember = person.type === 'member'
@@ -524,7 +526,7 @@ function EditPerson({
         busy={saving}
         error={formError}
         note={
-          <button type="button" className={`${ui.dangerGhost} ${ui.small} ${styles.dialogDelete}`} onClick={onDelete} disabled={saving}>
+          <button type="button" className={`${ui.dangerGhost} ${ui.small} ${styles.dialogDelete}`} onClick={onDelete} disabled={saving} {...gated('admin')}>
             {isMember ? 'Delete member' : 'Delete person'}
           </button>
         }

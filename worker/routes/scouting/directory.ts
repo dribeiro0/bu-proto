@@ -12,13 +12,11 @@ import {
   TRACK_KINDS,
   trackPatch,
   versionInput,
-  type PersonMatch,
   type TrackKind,
 } from '../../../shared/scouting.ts'
 import { requireGate } from '../../lib/access.ts'
 import { bostonToday } from '../../lib/dates.ts'
 import { ApiError, idParam, readBody } from '../../lib/http.ts'
-import { matchesQuery } from '../../lib/people.ts'
 import { loadPeople } from '../../lib/peopleData.ts'
 import { editableTrack, notFound, personDetailSql, requireCan, requireScout, summarySql, trackFor } from '../../lib/scouting/access.ts'
 import type { Change } from '../../lib/scouting/commit.ts'
@@ -55,20 +53,6 @@ app.get('/people', async (c) => {
     archived: c.req.query('archived') === '1',
   }
   return c.json(await listTracks(ctx, query, pageOf(c)))
-})
-
-// The People directory everyone in the portal can already read. It says nothing about tracks.
-app.get('/people/search', async (c) => {
-  const ctx = await scouting(c)
-  if (!ctx.access.scout && !ctx.access.checkin) requireScout(ctx.access)
-  const q = c.req.query('q')?.trim() ?? ''
-  if (q.length < 2) return c.json({ items: [] })
-  const { summaries } = await loadPeople(ctx.db)
-  const items: PersonMatch[] = summaries
-    .filter((person) => matchesQuery([person.name, person.email], q))
-    .slice(0, 12)
-    .map((person) => ({ key: person.key, contactId: person.type === 'contact' ? person.id : null, name: person.name, email: person.email, member: person.type === 'member' }))
-  return c.json({ items })
 })
 
 /** People this viewer can record things about, for pickers. */
