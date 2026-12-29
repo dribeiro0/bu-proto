@@ -39,7 +39,7 @@ export interface Access {
 }
 
 /** A text value inside SQL. Only for emails and ids we built, where numbered parameters would tangle. */
-export const lit = (value: string) => `'${value.replaceAll("'", "''")}'`
+export const lit = (value: string) => `'${value.replaceAll('\0', '').replaceAll("'", "''")}'`
 
 export async function loadSettings(db: D1Database): Promise<ScoutingSettings> {
   const { results } = await db.prepare('SELECT key, value FROM scout_settings').all<{ key: string; value: string }>()

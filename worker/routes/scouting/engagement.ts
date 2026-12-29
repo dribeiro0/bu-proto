@@ -114,6 +114,12 @@ app.post('/engagement', async (c) => {
   if (input.status === 'attended' && !input.evidence) throw new ApiError(400, 'Say how you know they were there.', { evidence: 'A check-in list, or who saw them' })
   if (current && input.version !== undefined && input.version !== current.version) throw new ApiError(409, 'Someone changed this while you were working. Reload it and try again.')
 
+  // Pressed twice, or by two people at the door: already so, with nothing to add.
+  if (settling && current?.attendance === input.status && input.version === undefined) {
+    const same = await db.prepare(`${engagementSelect(access)} WHERE a.id = ?`).bind(current.id).first<EngagementRow>()
+    return c.json({ item: toEngagement(access)(same!) })
+  }
+
   const today = bostonToday()
   // Each status sets its own fact and clears only what it contradicts, so a correction keeps the rest.
   const sets: Record<EngagementStatus, string> = {
@@ -300,7 +306,8 @@ app.post('/events/:id/identify', async (c) => {
   const commit = await ctx.commit()
   if ('addToPeople' in input) {
     commit
-      .first(`INSERT INTO contacts (name, email, kind, created_by) VALUES (?, ?, 'lead', ?)`, [row.walk_in_label, row.walk_in_email, ctx.me], { entity: 'person', action: 'added' })
+      // Someone may have added them to People since they checked in. Then it's a match, not a new person.
+      .first(`INSERT INTO contacts (name, email, kind, created_by) SELECT ?1, ?2, 'lead', ?3 WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE email = ?2) AND NOT EXISTS (SELECT 1 FROM members WHERE email = ?2)`, [row.walk_in_label, row.walk_in_email, ctx.me], { entity: 'person', action: 'added' })
       .and(`UPDATE event_participation SET contact_id = ${commit.newId}, walk_in_label = '', walk_in_email = NULL, version = version + 1 WHERE id = ? AND version = ? AND ${commit.gate}`, [row.id, row.version])
   } else {
     const contactId = await ensureContact(ctx.db, input.personKey, ctx.me)
@@ -339,7 +346,7 @@ app.post('/events/:id/identify', async (c) => {
 app.post('/events/:id/imports/:row', async (c) => {
   const ctx = await scouting(c)
   const event = await openSheet(ctx, idParam(c))
-  const body = (await c.req.json().catch(() => ({}))) as { personKey?: unknown }
+  const body = ((await c.req.json().catch(() => null)) ?? {}) as { personKey?: unknown }
   const contactId = typeof body.personKey === 'string' && /^[mc]\d+$/.test(body.personKey) ? await ensureContact(ctx.db, body.personKey, ctx.me) : null
   const row = await ctx.db
     .prepare(`SELECT * FROM event_import_rows WHERE id = ? AND event_id = ? AND status = 'unclear'`)

@@ -495,7 +495,7 @@ app.get('/records', async (c) => {
 app.get('/notifications', async (c) => c.json({ items: await loadNotifications(await scouting(c)) }))
 app.post('/notifications/read', async (c) => {
   const ctx = await scouting(c)
-  const body = (await c.req.json().catch(() => ({}))) as { ids?: unknown }
+  const body = ((await c.req.json().catch(() => null)) ?? {}) as { ids?: unknown }
   await markRead(ctx, Array.isArray(body.ids) ? body.ids.filter((id): id is number => Number.isInteger(id)).slice(0, 90) : null)
   return c.body(null, 204)
 })

@@ -28,6 +28,11 @@
 .name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
 .quiet .name, .facts .name, .note .name { text-decoration: underline; text-decoration-color: var(--edge-hover); text-underline-offset: 3px; }
+.line { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.once { white-space: nowrap; }
+.small { display: flex; align-items: center; gap: 8px; min-width: 88px; }
+.small b { min-width: 24px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.small .track { flex: 1 1 60px; max-width: 64px; margin: 0; }
 .kind { --hue: var(--ink-dim); display: inline-flex; align-items: center; gap: 7px; min-width: 128px; color: var(--hue); font-size: 13px; white-space: nowrap; }
 .kind svg { flex: none; width: 24px; height: 24px; padding: 5px; border-radius: 6px; background: color-mix(in srgb, var(--hue) 16%, transparent); }
 .kind[data-kind='task'] { --hue: #9ecbff; }

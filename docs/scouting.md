@@ -10,6 +10,7 @@ It ships **switched off**. Nothing answers, runs or shows until `SCOUTING_ENABLE
 npm run demo:scouting     # made-up people in a throwaway local database
 npm test                  # includes the API tests
 npm run test:e2e          # browser tests, on installed Chrome
+npm run stress:scouting   # 3,000 builders, 30 people at once, and 25 presses at the same moment
 ```
 
 ## Where things are
@@ -92,6 +93,7 @@ Built and tested with made-up data. These need a real check:
 - The Apps Script above, on a real form
 - Sending reports through Resend. "Accepted" means Resend took it, not that it arrived
 - R2 uploads against a real bucket
+- Which Cloudflare plan the site is on. Every page fits the free plan's 50 database queries, but importing a long check-in list and sending reports need the paid plan's limit
 - The migrations' triggers on the live D1 (they pass on the local one)
 - Trov: there's no documented way to read its tickets, so they're linked by hand. `WorkSource` in `worker/lib/scouting/trov.ts` is where a sync would go
 

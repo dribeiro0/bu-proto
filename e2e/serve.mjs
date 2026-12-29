@@ -36,6 +36,8 @@ const sql = [
   `INSERT INTO orgs (name, kind, created_by) VALUES ('Student Robotics Society', 'campus', 'e2e');`,
   `INSERT INTO members (name, email, year, track, unsubscribe_token) VALUES ('Maya Brooks', 'maya@example.com', 'Junior', 'Founder', 'e2e-maya');`,
 ]
+// The stress test's thousands of rows (e2e/stress.mjs).
+if (process.env.BULK_SQL) sql.push(process.env.BULK_SQL)
 writeFileSync(`${state}/seed.sql`, sql.join('\n'))
 run('migrations', 'apply', 'DB')
 run('execute', 'DB', `--file=${state}/seed.sql`)

@@ -13,6 +13,8 @@ export default defineConfig({
     react(),
     cloudflare({
       persistState: process.env.PROTO_STATE_DIR ? { path: process.env.PROTO_STATE_DIR } : true,
+      // Two servers would fight over the debugger's port.
+      inspectorPort: process.env.PROTO_STATE_DIR ? false : undefined,
     }),
   ],
 })

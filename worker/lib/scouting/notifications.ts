@@ -1,6 +1,6 @@
 import type { NotificationView } from '../../../shared/scouting.ts'
 import { inList } from '../people.ts'
-import { approvedTypes, detailSql, summarySql, type Access } from './access.ts'
+import { approvedTypes, detailSql, lit, summarySql, type Access } from './access.ts'
 import type { Scouting } from './context.ts'
 import { approvableSql } from './rows.ts'
 
@@ -26,7 +26,7 @@ interface Target {
 function lookups(access: Access, ids: string): Record<string, string> {
   const people = `JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id`
   const personPath = `'directory?list=' || t.kind || 's&person=' || p.contact_id`
-  const own = `= '${access.email.replaceAll("'", "''")}'`
+  const own = `= ${lit(access.email)}`
   const scout = access.scout ? '1' : '0'
   return {
     track: `SELECT t.id, c.name AS label, ${personPath} AS path FROM scout_tracks t ${people} WHERE t.id IN ${ids} AND ${summarySql(access)}`,

@@ -6,7 +6,7 @@ import { SearchIcon } from '../components/icons'
 import { useDebounced } from '../pages/people/useApi'
 import { CampusDrawer } from './CampusDrawer'
 import { EngagementList } from './Engagement'
-import { dayText, useMe, useParams, useScouting } from './lib'
+import { dayText, todayIn, useMe, useParams, useScouting } from './lib'
 import { OpportunityList } from './Opportunities'
 import { Avatar, FitMeter, Pick, Problem, Quiet, State, Tabs } from './parts'
 import { PersonDrawer } from './PersonDrawer'
@@ -101,7 +101,7 @@ function Records({ list, team }: { list: 'builders' | 'prospects' | 'campus'; te
           <div className={ui.empty}><h2>{filtered ? 'No matching records' : team ? 'Nothing here yet' : 'Nothing of yours yet'}</h2>{filtered ? <button type="button" className={ui.button} onClick={reset}>Reset filters</button> : <p>{team ? 'Use Add record to start.' : 'Use Add record, or claim someone from Everyone’s.'}</p>}</div>
         ) : (
           <table className={ui.table}>
-            <thead><tr>{(campus ? ['Organization or collaboration', 'Stage', 'Scout', 'Linked', 'Next step'] : ['Name', 'Stage', 'Other track', 'Fit', 'Scout', kind === 'builder' ? 'Engagement' : 'Opportunities', 'Next step']).map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
+            <thead><tr>{(campus ? ['Organization or collaboration', 'Stage', 'Linked', 'Next step', 'Scout'] : ['Name', 'Stage', 'Fit', kind === 'builder' ? 'Attended' : 'Opportunities', 'Next step', 'Scout']).map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
             <tbody>{data?.items.map((row) => ('personId' in row ? <Person key={row.trackId} row={row} /> : <Campus key={row.id} row={row} />))}</tbody>
           </table>
         )}
@@ -122,23 +122,24 @@ function useOpen() {
   }
 }
 const stageOf = (row: { stage: string; state: string }) => (row.state === 'closed' ? 'Closed' : `${STAGE_LABELS[row.stage]}${row.state === 'paused' ? ', paused' : ''}`)
-const Locked = () => <span className={ui.dim}>Its scouts only</span>
-const Next = ({ next }: { next: { title: string; dueOn: string | null } | null }) => (next ? <>{next.title}{next.dueOn && <span className={styles.sub}>{dayText(next.dueOn)}</span>}</> : <span className={ui.dim}>Not set</span>)
+const Locked = () => <span className={ui.dim}>Private</span>
+/** One line, cut short. The whole of it is on the record, and in the tooltip. */
+const Line = ({ children, soft }: { children: string; soft?: boolean }) => <span className={`${styles.line} ${soft ? styles.sub : ''}`} title={children}>{children}</span>
+const Next = ({ next }: { next: { title: string; dueOn: string | null } | null }) => (next ? <><Line>{next.title}</Line>{next.dueOn && <span className={next.dueOn < todayIn() ? `${styles.sub} ${styles.late}` : styles.sub}>{dayText(next.dueOn)}</span>}</> : <span className={ui.dim}>Not set</span>)
 
 function Person({ row }: { row: PersonRow }) {
   const open = useOpen()
   const id = String(row.personId)
   return (
     <tr>
-      <td><span className={styles.who}><Avatar name={row.name} /><span><Link className={ui.rowTitle} to={open({ person: id })}>{row.name}</Link><span className={styles.sub}>{row.headline}</span></span></span></td>
-      <td data-label="Stage"><State tone={stageTone(row)}>{stageOf(row)}</State>{row.restricted && <span className={styles.sub}>Restricted</span>}</td>
-      <td data-label="Other track">{row.other ? <Link className={styles.name} to={open({ person: id, list: `${row.other.kind}s` })}>{row.other.kind === 'builder' ? 'Builder' : 'Prospect'}<span className={styles.sub}>{stageOf(row.other)}</span></Link> : <span className={ui.dim}>None</span>}</td>
-      <td data-label="Fit">{row.details ? <FitMeter meter={row.details.fit} /> : <Locked />}</td>
-      <td data-label="Scout">{row.owner?.name ?? 'Unassigned'}</td>
-      <td data-label={row.kind === 'builder' ? 'Engagement' : 'Opportunities'}>
-        {row.kind === 'builder' ? <><span className={row.attended ? styles.came : ui.dim}>{row.attended} attended</span>{row.attended > 1 && <span className={styles.sub}>Returning</span>}</> : row.details ? <>{row.details.openOpportunities} open<span className={styles.sub}>{row.details.connected} connected</span></> : <Locked />}
+      <td><span className={styles.who}><Avatar name={row.name} /><span><Link className={ui.rowTitle} to={open({ person: id })}>{row.name}</Link><Line soft>{row.headline}</Line></span></span></td>
+      <td data-label="Stage"><State tone={stageTone(row)}>{stageOf(row)}</State>{(row.other || row.restricted) && <span className={styles.sub}>{[row.other && `Also a ${row.other.kind}`, row.restricted && 'Restricted'].filter(Boolean).join(' · ')}</span>}</td>
+      <td data-label="Fit">{row.details ? <FitMeter small meter={row.details.fit} /> : <Locked />}</td>
+      <td data-label={row.kind === 'builder' ? 'Attended' : 'Opportunities'}>
+        {row.kind === 'builder' ? row.attended ? <span className={styles.came}>{row.attended} {row.attended === 1 ? 'event' : 'events'}</span> : <span className={ui.dim}>None</span> : !row.details ? <Locked /> : row.details.openOpportunities + row.details.connected === 0 ? <span className={ui.dim}>None</span> : <>{row.details.openOpportunities} open{row.details.connected > 0 && <span className={`${styles.sub} ${styles.came}`}>{row.details.connected} connected</span>}</>}
       </td>
       <td data-label="Next step">{row.details ? <Next next={row.details.next} /> : <Locked />}</td>
+      <td data-label="Scout"><span className={styles.once}>{row.owner?.name ?? 'Unassigned'}</span></td>
     </tr>
   )
 }
@@ -146,11 +147,11 @@ function Campus({ row }: { row: CampusRow }) {
   const open = useOpen()
   return (
     <tr>
-      <td><Link className={ui.rowTitle} to={open({ campus: String(row.id) })}>{row.title}</Link><span className={styles.sub}>{row.kind === 'organization' ? 'Organization' : 'Collaboration'}{row.project && ` · ${row.project}`}</span></td>
+      <td><Link className={ui.rowTitle} to={open({ campus: String(row.id) })}>{row.title}</Link><Line soft>{`${row.kind === 'organization' ? 'Organization' : 'Collaboration'}${row.project && ` · ${row.project}`}`}</Line></td>
       <td data-label="Stage"><State tone={stageTone(row)}>{stageOf(row)}</State></td>
-      <td data-label="Scout">{row.owner?.name ?? 'Unassigned'}</td>
       <td data-label="Linked">{row.people} {row.people === 1 ? 'person' : 'people'}{row.kind === 'collaboration' && <span className={styles.sub}>{row.orgs} {row.orgs === 1 ? 'organization' : 'organizations'}</span>}</td>
       <td data-label="Next step">{row.canEdit ? <Next next={row.next} /> : <Locked />}</td>
+      <td data-label="Scout"><span className={styles.once}>{row.owner?.name ?? 'Unassigned'}</span></td>
     </tr>
   )
 }

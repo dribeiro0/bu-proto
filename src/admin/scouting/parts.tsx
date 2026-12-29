@@ -85,7 +85,7 @@ export function Stats({ items }: { items: { label: string; value: ReactNode; not
 }
 
 /** The Fit Meter: the number, how much is known, and how far the rest could move it. Never color alone. */
-export function FitMeter({ meter, missing, stale, wide }: { meter: Meter | null; missing?: string[]; stale?: boolean; wide?: boolean }) {
+export function FitMeter({ meter, missing, stale, wide, small }: { meter: Meter | null; missing?: string[]; stale?: boolean; wide?: boolean; small?: boolean }) {
   if (!meter) return <span className={ui.dim}>Not assessed</span>
   const words = { high: 'Strong', medium: 'Some', low: 'Limited' }
   const notes = [
@@ -95,6 +95,14 @@ export function FitMeter({ meter, missing, stale, wide }: { meter: Meter | null;
     ...(meter.olderWeights ? ['older weights'] : []),
     ...(stale ? ['some evidence is over 6 months old'] : []),
   ]
+  // In a list: the number and the bar. How much is known only shows when it's not everything.
+  if (small) {
+    return (
+      <div className={`${styles.meter} ${styles.small}`} data-band={meter.band ?? undefined} title={notes.join(' · ')}>
+        {meter.score === null ? <span className={ui.dim}>Needs evidence</span> : <><b>{meter.score}</b><span className={styles.track} role="img" aria-label={`Fit ${meter.score} out of 100, ${notes.join(', ')}`}><span style={{ width: `${meter.score}%` }} /></span></>}
+      </div>
+    )
+  }
   return (
     <div className={styles.meter} data-band={meter.band ?? undefined}>
       <span className={styles.meterText}>

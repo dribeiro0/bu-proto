@@ -124,8 +124,12 @@ app.post('/people', async (c) => {
   const headline = input.headline || input.project.slice(0, 160)
   if (contactId === null) {
     commit.first(
-      `INSERT INTO contacts (name, email, kind, link, created_by, member_id, member_linked_by, member_linked_at) VALUES (?, ?, 'lead', ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE datetime('now') END)`,
-      [name, found?.member?.email ?? (input.email || null), input.url, me, found?.member?.id ?? null, found?.member ? me : null, found?.member?.id ?? null],
+      // Looked for again as it's saved: two scouts adding the same person at the same moment both got past the check above.
+      `INSERT INTO contacts (name, email, kind, link, created_by, member_id, member_linked_by, member_linked_at)
+       SELECT ?1, ?2, 'lead', ?3, ?4, ?5, ?6, CASE WHEN ?5 IS NULL THEN NULL ELSE datetime('now') END
+       WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE email = ?2) AND (?5 IS NOT NULL OR (NOT EXISTS (SELECT 1 FROM members WHERE email = ?2)
+         AND (?7 OR NOT EXISTS (SELECT 1 FROM contacts WHERE name = ?1 COLLATE NOCASE))))`,
+      [name, found?.member?.email ?? (input.email || null), input.url, me, found?.member?.id ?? null, found?.member ? me : null, Number(input.confirmNew)],
       { entity: 'person', action: 'added' },
     )
   } else {

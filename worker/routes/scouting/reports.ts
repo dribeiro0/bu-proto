@@ -94,7 +94,7 @@ app.post('/reports/runs/:id/retry', async (c) => {
 app.post('/reports/runs/:id/correct', async (c) => {
   const ctx = await scouting(c)
   requireCan(ctx.access, 'manage_reports')
-  const body = (await c.req.json().catch(() => ({}))) as { note?: unknown }
+  const body = ((await c.req.json().catch(() => null)) ?? {}) as { note?: unknown }
   const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : ''
   if (!note) throw new ApiError(400, 'Say what changed.', { note: 'Required' })
   const commit = await ctx.commit()
