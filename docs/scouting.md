@@ -111,18 +111,18 @@ D1 keeps 7 days of restore points on the free plan, so something cleared can com
 
 ## Before the first deploy
 
-Deploying this turns it on, so these come first.
+**Merging to `main` is deploying**: the Deploy workflow applies the migrations to the live database and puts the site up, with Scouting on. So these come before the merge.
 
 1. Run `scripts/scouting-preflight.sql` and review who has full access. They'll be able to open every scouting record.
 2. Agree the privacy policy text. The current policy says we keep only what people type into our forms. It doesn't cover scouting notes, attendance or scoring, and this change leaves it as it is.
 3. Apply the migrations to the preview database (`npx wrangler d1 migrations apply bu-proto-preview --remote`), push the branch to the team's repository, and try it on its preview. Previews send no email.
-4. Note a D1 restore point (`npx wrangler d1 time-travel info DB`), then deploy. `npm run deploy` applies the migrations first, then the code. From then on, attendance over 12 months old is cleared each night, unless an admin turns that off in Settings.
+4. Note a D1 restore point (`npx wrangler d1 time-travel info DB`), then merge. From then on, attendance over 12 months old is cleared each night, unless an admin turns that off in Settings.
 5. Give people their roles on the Roles page. Until someone is a scout or the Head, only admins and presidents can use it, and publishing a win takes two of them.
 6. Turn on reports under Dashboard, Team overview, Delivery settings. Both start paused, set to hello@proto.boston.
 
 ## Rolling back
 
-- **Anything wrong:** set `SCOUTING_ENABLED` to `"off"` and deploy. The data stays.
+- **Anything wrong:** set `SCOUTING_ENABLED` to `"off"` and merge that, or change it on the Worker in Cloudflare (Settings, Variables) to have it off within a minute, then merge it too, since the next deploy puts back what the file says. The data stays.
 - **The code:** redeploy the version before. The new tables can stay where they are.
 - **Wins** go back to being published by whoever runs Wins, with no approvals.
 - **One limit:** `0035` lets a contact have no email. Once someone without one exists, code from before this change can fail on them, so give them an email or remove them before going back that far.
