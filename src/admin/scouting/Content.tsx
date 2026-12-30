@@ -86,7 +86,7 @@ function Record({ id, onClose }: { id: number; onClose: () => void }) {
           {item.event && <><dt>Event</dt><dd>{item.event.title}</dd></>}
           {item.scheduledFor && <><dt>Scheduled</dt><dd>{formatTimestamp(item.scheduledFor)}</dd></>}
           {item.publishedAt && <><dt>Published</dt><dd>{formatTimestamp(item.publishedAt)}{item.publishedUrl && <> <a className={styles.name} href={item.publishedUrl} target="_blank" rel="noreferrer">See it</a></>}</dd></>}
-          {item.winId && <><dt>Win</dt><dd><Link className={styles.name} to={`/admin/wins/${item.winId}`}>Finish it on the Wins page</Link></dd></>}
+          {item.winId && <><dt>Win</dt><dd><Link className={styles.name} to={`/admin/wins/${item.winId}`}>Its checks and approvals are on the Wins page</Link></dd></>}
         </dl>
       </Panel>
       <Panel title="Files and links">

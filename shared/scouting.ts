@@ -187,6 +187,8 @@ export const FIT_CHOICES = [
 export const REPORT_KINDS = ['weekly', 'monthly'] as const
 export type ReportKind = (typeof REPORT_KINDS)[number]
 export const EDITIONS = ['scouts', 'board'] as const
+/** Where reports go unless someone changes it. A mailbox many people read, so only ever the board's edition. */
+export const REPORT_ADDRESS = 'hello@proto.boston'
 export type Edition = (typeof EDITIONS)[number]
 
 /** Groups this small are never given as an exact number outside the scouting team. */
@@ -264,8 +266,8 @@ export const DEFAULT_SETTINGS: ScoutingSettings = {
   },
   attendance: { luma: {}, google_form: {} },
   reports: { dailyEmails: 30 },
-  // Leadership's to decide (docs/scouting.md). Nothing is deleted by itself until they turn it on.
-  retention: { automatic: false, closedMonths: 24, notesMonths: 24, checkinMonths: 12 },
+  // Who came to an event goes after a year. Archived records and notes stay until an admin says otherwise.
+  retention: { automatic: true, checkinMonths: 12, archivedMonths: 0, notesMonths: 0 },
 }
 
 // ---- Inputs ------------------------------------------------------------------------------------------
@@ -454,13 +456,13 @@ export const reportsSetting = z.strictObject({ dailyEmails: z.number().int().min
 const months = z.number().int().min(0).max(120)
 /** How long things are kept, in months. 0 keeps them until someone deletes them. */
 export const retentionSetting = z.strictObject({
-  /** Off: what's past its time is only counted, for someone to clear. On: it goes by itself, a little each night. */
+  /** On: what's past its time goes by itself, a little each night. Off: it's only counted, for an admin to clear. */
   automatic: z.boolean(),
-  /** Closed or archived builders and prospects, from when they last changed. */
-  closedMonths: months,
+  /** Archived builders and prospects, from the day they were archived. */
+  archivedMonths: months,
   /** Conversations and notes, from the day they happened. The entry stays, without its words. */
   notesMonths: months,
-  /** Check-in answers and guest lists, and the names of people nobody matched. */
+  /** Who was invited, registered and came, with check-in answers and guest lists, from the day of the event. */
   checkinMonths: months,
 })
 const columnMap = z.partialRecord(z.enum(FIELDS as [Field, ...Field[]]), z.string().trim().max(120))
@@ -585,6 +587,13 @@ export const assessmentInput = z.strictObject({
   /** Work the score out without saving anything. */
   preview: z.boolean().default(false),
 })
+
+// ---- Wins (worker/lib/scouting/wins.ts) ---------------------------------------------------------------
+
+/** `version`: what the win said when they looked. */
+export const winVerifyInput = z.strictObject({ version: z.number().int().min(0), verified: z.boolean(), evidence: optional(600) })
+export const winConsentInput = z.strictObject({ name: line(120), status: z.enum(['given', 'refused', 'withdrawn']), evidence: optional(400) })
+export const winApprovalInput = z.strictObject({ version: z.number().int().min(0), as: z.enum(['scout', 'admin']), give: z.boolean() })
 
 const assetInput = z.union([
   z.strictObject({ kind: z.literal('trov'), label: optional(160), reference: line(400) }),
@@ -793,6 +802,8 @@ export interface CheckinSheet {
   event: EventRef
   opened: boolean
   closed: boolean
+  /** When its people's records were cleared for their age. The totals stay. */
+  clearedAt: string | null
   code: string
   formUrl: string
   headcount: number | null
@@ -1081,5 +1092,27 @@ export interface AccessReview {
 export interface RetentionView {
   settings: z.output<typeof retentionSetting>
   /** What's past its time now. */
-  due: { closed: number; notes: number; checkins: number }
+  due: { archived: number; notes: number; events: number }
+}
+
+/** A win someone has checked. In the portal only: the public site is never sent it. */
+export interface WinMark {
+  id: number
+  by: Mate
+  at: string
+  published: boolean
+}
+export interface WinCheck {
+  id: number
+  version: number
+  /** On the site right now. */
+  published: boolean
+  verified: { by: Mate; at: string; evidence: string } | null
+  consents: { name: string; status: ConsentStatus; evidence: string }[]
+  consented: boolean
+  scout: { by: Mate; at: string } | null
+  admin: { by: Mate; at: string } | null
+  /** Everything it takes: Published can be switched on. */
+  ready: boolean
+  can: { check: boolean; scout: boolean; admin: boolean; takeBack: boolean }
 }

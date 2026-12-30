@@ -1,4 +1,4 @@
-import { CHANNEL_LABELS, METRIC_LABELS, METRICS, EMAIL_DAY, SMALL_GROUP, type Edition, type Metric, type ReportKind, type ReportScheduleView } from '../../../shared/scouting.ts'
+import { CHANNEL_LABELS, METRIC_LABELS, METRICS, EMAIL_DAY, REPORT_ADDRESS, SMALL_GROUP, type Edition, type Metric, type ReportKind, type ReportScheduleView } from '../../../shared/scouting.ts'
 import { escapeHtml, renderEmail } from '../emailTemplate.ts'
 import { sendPersonalEmail } from '../resend.ts'
 import { heldRolesByEmail } from '../roles.ts'
@@ -70,7 +70,8 @@ export interface ReportData {
   targets: Partial<Record<Metric, number>>
   now: { builders: number; prospects: number; campus: number; opportunities: number; awaitingReview: number; inReview: number }
   published: Record<string, number>
-  announcements: { title: string; body: string }[]
+  /** How many, and never what they say: an email leaves the portal, and words in it could name someone. */
+  announcements: number
   /** Each scout's own numbers, by email. Never in the board's edition. */
   scouts: Record<string, Counts>
 }
@@ -89,13 +90,13 @@ export async function buildReport(db: D1Database, kind: ReportKind, from: string
         `SELECT (SELECT COUNT(*) FROM scout_tracks WHERE kind = 'builder' AND state <> 'closed' AND archived_at IS NULL) AS builders,
            (SELECT COUNT(*) FROM scout_tracks WHERE kind = 'prospect' AND visibility = 'team' AND state <> 'closed' AND archived_at IS NULL) AS prospects,
            (SELECT COUNT(*) FROM campus_relationships WHERE state <> 'closed' AND archived_at IS NULL) AS campus,
-           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE t.visibility = 'team' AND o.status NOT IN ('connected', 'closed')) AS opportunities,
-           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE t.visibility = 'team' AND o.status = 'review_requested') AS awaitingReview,
+           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE t.visibility = 'team' AND t.archived_at IS NULL AND o.status NOT IN ('connected', 'closed')) AS opportunities,
+           (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE t.visibility = 'team' AND t.archived_at IS NULL AND o.status = 'review_requested') AS awaitingReview,
            (SELECT COUNT(*) FROM content_items WHERE status IN ('submitted', 'in_review')) AS inReview`,
       ),
       db.prepare(`SELECT metric, target FROM scout_targets WHERE month = ? AND scout_email = '' AND target IS NOT NULL`).bind(month ?? ''),
       db.prepare(`SELECT channel, COUNT(*) AS n FROM content_items WHERE published_at IS NOT NULL AND date(published_at) BETWEEN ? AND ? GROUP BY channel`).bind(from, to),
-      db.prepare(`SELECT title, body FROM scout_posts WHERE kind = 'announcement' AND archived_at IS NULL AND date(created_at) BETWEEN ? AND ? ORDER BY id`).bind(from, to),
+      db.prepare(`SELECT COUNT(*) AS n FROM scout_posts WHERE kind = 'announcement' AND archived_at IS NULL AND date(created_at) BETWEEN ? AND ?`).bind(from, to),
     ]),
   ])
   return {
@@ -107,7 +108,7 @@ export async function buildReport(db: D1Database, kind: ReportKind, from: string
     now: rest[0].results[0] as ReportData['now'],
     targets: Object.fromEntries((rest[1].results as { metric: Metric; target: number }[]).map((row) => [row.metric, row.target])),
     published: Object.fromEntries((rest[2].results as { channel: string; n: number }[]).map((row) => [row.channel, row.n])),
-    announcements: rest[3].results as ReportData['announcements'],
+    announcements: (rest[3].results[0] as { n: number }).n,
     scouts: Object.fromEntries(current.scouts),
   }
 }
@@ -137,7 +138,8 @@ export function reportText(data: ReportData, edition: Edition, note: string, rea
     `Campus and content\n${line('campus_connected')}\n- Campus relationships: ${show(data.now.campus)}\n${line('content_published')}${published.length ? ` on ${published.map(([channel]) => CHANNEL_LABELS[channel as keyof typeof CHANNEL_LABELS] ?? channel).join(', ')}` : ''}`,
     `Right now: ${show(data.now.builders)} builders and ${show(data.now.prospects)} prospects in progress.`,
     ...(own ? [`Your numbers\n${METRICS.filter((metric) => own[metric] > 0).map((metric) => `- ${METRIC_LABELS[metric]}: ${own[metric]}`).join('\n') || '- Nothing recorded in this period'}`] : []),
-    ...(data.announcements.length ? [`Announcements\n${data.announcements.map((post) => `- ${post.title}: ${post.body.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}`] : []),
+    ...(data.announcements ? [`Announcements: ${data.announcements} new. They’re on the Scouting dashboard.`] : []),
+    `Names, notes and records stay in the portal: ${ORIGIN}/admin/scouting`,
   ].join('\n\n')
 }
 
@@ -155,6 +157,8 @@ export async function editionsAllowed(db: D1Database, team: Team): Promise<Map<s
     else if (effectiveAccess({ level: row.level, areas: parseAreas(row.areas) }, held.get(row.email)?.held ?? []).level === 'board') allowed.set(row.email, 'board')
   }
   for (const email of team.assignable) allowed.set(email, 'scouts')
+  // Proto's own mailbox, which many people read: totals only, even if it's also someone's sign-in.
+  allowed.set(REPORT_ADDRESS, 'board')
   return allowed
 }
 
@@ -232,6 +236,12 @@ async function sendOne(env: Env, team: Team, email: string, data: ReportData, ed
   return sent === 'failed' && quota ? 'quota' : sent
 }
 
+/** Pausing a schedule ends whatever it was sending. Turning it back on starts with the next one due, never the rest of this one. */
+export const stopSending = (db: D1Database, scheduleId: number, gate: string): D1PreparedStatement[] => [
+  db.prepare(`UPDATE report_deliveries SET status = 'skipped', error_code = 'stopped', next_attempt_at = NULL, updated_at = datetime('now') WHERE status = 'pending' AND run_id IN (SELECT id FROM report_runs WHERE schedule_id = ?) AND ${gate}`).bind(scheduleId),
+  db.prepare(`UPDATE report_runs SET status = 'stopped', finished_at = datetime('now') WHERE schedule_id = ? AND status IN ('building', 'sending') AND ${gate}`).bind(scheduleId),
+]
+
 /** Send someone the report as it would look now, to them alone. `key` is new for each test. */
 export const sendTest = (env: Env, team: Team, email: string, data: ReportData, edition: Edition, note: string, key: string) => sendOne(env, team, email, data, edition, note, `scouting-test-${key}`, true)
 
@@ -255,8 +265,8 @@ export async function continueRun(env: Env, team: Team, runId: number, now = new
       data = await buildReport(db, schedule.kind, run.period_start, run.period_end)
       note = note || schedule.next_note
       await db.batch([
-        db.prepare(`UPDATE report_runs SET data = ?, leadership_note = ?, status = 'sending' WHERE id = ?`).bind(JSON.stringify(data), note, run.id),
-        db.prepare(`INSERT OR IGNORE INTO report_deliveries (run_id, email, edition) SELECT ?, email, edition FROM report_recipients WHERE schedule_id = ?`).bind(run.id, run.schedule_id),
+        db.prepare(`UPDATE report_runs SET data = ?, leadership_note = ?, status = 'sending' WHERE id = ? AND status IN ('building', 'sending')`).bind(JSON.stringify(data), note, run.id),
+        db.prepare(`INSERT OR IGNORE INTO report_deliveries (run_id, email, edition) SELECT ?, email, edition FROM report_recipients WHERE schedule_id = ? AND EXISTS (SELECT 1 FROM report_schedules WHERE id = schedule_id AND enabled = 1)`).bind(run.id, run.schedule_id),
         // Said once. It isn't a change to the schedule itself, so its version and date stay.
         db.prepare(`UPDATE report_schedules SET next_note = '' WHERE id = ? AND next_note = ?`).bind(run.schedule_id, note),
       ])
@@ -282,6 +292,16 @@ export async function continueRun(env: Env, team: Team, runId: number, now = new
         await save('skipped', row.attempts, null, 'no_access')
         continue
       }
+      // Asked again right before each one: paused, or off the list, since this run began means it isn't sent.
+      const go = await db
+        .prepare(`UPDATE report_deliveries SET updated_at = ? WHERE id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM report_runs r JOIN report_schedules s ON s.id = r.schedule_id
+          JOIN report_recipients p ON p.schedule_id = s.id AND p.email = report_deliveries.email WHERE r.id = run_id AND r.status = 'sending' AND s.enabled = 1) RETURNING id`)
+        .bind(stamp, row.id)
+        .first()
+      if (!go) {
+        await db.prepare(`UPDATE report_deliveries SET status = 'skipped', error_code = 'stopped', next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status = 'pending'`).bind(stamp, row.id).run()
+        continue
+      }
       // The same key every attempt, so an email whose answer got lost can't go out twice.
       const sent = await sendOne(env, team, row.email, data, edition, note, `scouting-report-${row.id}`)
       if (sent === 'quota') {
@@ -297,7 +317,7 @@ export async function continueRun(env: Env, team: Team, runId: number, now = new
     const left = (await db.prepare(`SELECT SUM(status = 'pending') AS pending, SUM(status = 'failed') AS failed, SUM(status IN ('accepted', 'logged')) AS done FROM report_deliveries WHERE run_id = ?`).bind(run.id).first<{ pending: number | null; failed: number | null; done: number | null }>())!
     if (!left.pending) {
       const status = !left.failed ? 'sent' : left.done ? 'partial' : 'failed'
-      await db.prepare(`UPDATE report_runs SET status = ?, finished_at = datetime('now') WHERE id = ?`).bind(status, run.id).run()
+      await db.prepare(`UPDATE report_runs SET status = ?, finished_at = datetime('now') WHERE id = ? AND status = 'sending'`).bind(status, run.id).run()
       if (left.failed) await tellHeads(db, team, run.id)
     }
   } catch (error) {

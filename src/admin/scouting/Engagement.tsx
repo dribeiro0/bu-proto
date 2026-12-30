@@ -84,7 +84,8 @@ function Checkin({ id, onClose }: { id: number; onClose: () => void }) {
             {!sheet.closed && <button type="button" className={ui.primary} onClick={() => setDialog('walk-in')}>Add someone at the door</button>}
             {manager && <><button type="button" className={ui.button} onClick={() => setDialog('import')}>Import</button><button type="button" className={ui.button} onClick={() => setDialog('settings')}>Form and helpers</button><Act done={sheet.closed ? 'Open again' : 'Closed'} work={put({ closed: !sheet.closed })}>{sheet.closed ? 'Reopen' : 'Close check-in'}</Act></>}
           </div>
-          {sheet.closed && <Quiet>Closed. Anyone registered who never checked in counts as a no-show.</Quiet>}
+          {sheet.clearedAt && <Quiet>Who came was cleared on {dayText(sheet.clearedAt)}, past how long that’s kept. The totals stay.</Quiet>}
+          {sheet.closed && !sheet.clearedAt && <Quiet>Closed. Anyone registered who never checked in counts as a no-show.</Quiet>}
           {!sheet.closed && <QrCode url={sheet.formUrl} code={sheet.code} />}
           {sheet.unclear.length > 0 && (
             <Panel title="Needs a person to decide">

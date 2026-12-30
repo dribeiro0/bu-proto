@@ -136,7 +136,7 @@ async function measure(who, method, path, body, perDay, label = path) {
 const GETS = [
   ['/me', 250], ['/dashboard', 80], ['/dashboard?view=team', 40], ['/people', 80], ['/people?scope=team', 60], ['/people?scope=team&sort=fit', 10], ['/people?scope=team&q=person%2029', 40], ['/people?kind=prospect&scope=team', 40],
   ['/people/10003', 150], ['/people/mine', 20], ['/campus?scope=team', 30], ['/engagement?scope=team', 20], ['/opportunities?scope=team', 20], ['/content?scope=team', 20], ['/scouts', 60], ['/scouts/ana@example.com', 20],
-  ['/requests', 20], ['/notifications', 60], ['/records', 20], ['/events', 30], ['/events/1001/checkin', 40], ['/reports/preview?kind=monthly', 5],
+  ['/requests', 20], ['/notifications', 60], ['/records', 20], ['/events', 30], ['/events/1001/checkin', 40], ['/wins', 30], ['/reports/preview?kind=monthly', 5],
 ]
 await call(d1, 'head', 'PUT', '/events/1001/checkin', {})
 await call(node, 'head', 'PUT', '/events/1001/checkin', {})

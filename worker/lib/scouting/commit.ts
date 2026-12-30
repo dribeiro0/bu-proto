@@ -14,7 +14,7 @@ import { lit } from './access.ts'
 type Param = string | number | null
 
 export interface Change {
-  entity: 'track' | 'person' | 'campus' | 'task' | 'conversation' | 'engagement' | 'checkin' | 'opportunity' | 'request' | 'objective' | 'target' | 'post' | 'fit' | 'content' | 'report' | 'setting'
+  entity: 'track' | 'person' | 'campus' | 'task' | 'conversation' | 'engagement' | 'checkin' | 'opportunity' | 'request' | 'objective' | 'target' | 'post' | 'fit' | 'content' | 'report' | 'setting' | 'win' | 'retention'
   /** Left out when the first statement creates the record. `{ sql }` finds one made in this same batch. */
   id?: number | { sql: string }
   trackId?: number | null | 'new' | { sql: string }
@@ -33,7 +33,7 @@ const STALE = 'Someone changed this while you were working. Reload it and try ag
 const RULES: [string, 409 | 422, string][] = [
   ['scout_history.change_id', 409, 'That was already saved.'],
   ['confirmed interest required', 422, 'Record that they’re interested first.'],
-  ['publication consent missing', 422, 'Everyone pictured has to agree to this channel first.'],
+  ['publication consent missing', 422, 'Everyone in it has to agree to this first.'],
   ['current revision is not approved', 422, 'This version hasn’t been approved.'],
   ['already on the event', 409, 'This person is already on the event under another record. Link the two in their profile.'],
   ['prospect conversations stay', 422, 'A prospect’s conversations stay in Scouting.'],

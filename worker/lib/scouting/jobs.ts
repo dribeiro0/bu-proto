@@ -41,8 +41,11 @@ async function reminders(env: Env, now: Date): Promise<void> {
   if (!REMIND_AT.includes(hour)) return
   const insert = 'INSERT OR IGNORE INTO notifications (recipient_email, type, entity, entity_id, dedupe_key)'
   await env.DB.batch([
-    env.DB.prepare(`${insert} SELECT owner_email, 'task_due', 'task', id, 'task_due:' || id || ':' || due_on FROM scout_tasks WHERE done_at IS NULL AND due_on <= ?`).bind(day),
-    env.DB.prepare(`${insert} SELECT owner_email, 'opportunity_due', 'opportunity', id, 'opportunity_due:' || id || ':' || due_on FROM scout_opportunities WHERE status NOT IN ('connected', 'closed') AND due_on <= ?`).bind(day),
+    env.DB.prepare(`${insert} SELECT owner_email, 'task_due', 'task', id, 'task_due:' || id || ':' || due_on FROM scout_tasks k WHERE done_at IS NULL AND due_on <= ?
+      AND NOT EXISTS (SELECT 1 FROM scout_tracks t WHERE t.id = COALESCE(k.track_id, (SELECT track_id FROM scout_opportunities WHERE id = k.opportunity_id)) AND t.archived_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM campus_relationships r WHERE r.id = k.campus_id AND r.archived_at IS NOT NULL)`).bind(day),
+    env.DB.prepare(`${insert} SELECT owner_email, 'opportunity_due', 'opportunity', id, 'opportunity_due:' || id || ':' || due_on FROM scout_opportunities o WHERE status NOT IN ('connected', 'closed') AND due_on <= ?
+      AND EXISTS (SELECT 1 FROM scout_tracks t WHERE t.id = o.track_id AND t.archived_at IS NULL)`).bind(day),
     env.DB.prepare(`${insert} SELECT to_email, 'request_due', 'request', id, 'request_due:' || id || ':' || due_on FROM scout_requests WHERE status IN ('open', 'in_progress', 'accepted') AND due_on <= ?`).bind(day),
   ])
 }

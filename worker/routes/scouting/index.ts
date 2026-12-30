@@ -14,6 +14,7 @@ import fit from './fit.ts'
 import opportunities from './opportunities.ts'
 import reports from './reports.ts'
 import requests from './requests.ts'
+import wins from './wins.ts'
 import work from './work.ts'
 
 // Talent Scouting: everything under /api/admin/scouting, plus the check-in form's hook. The portal's
@@ -48,7 +49,7 @@ app.get(`${PATH}/me`, async (c) => {
   return c.json(me)
 })
 
-for (const part of [directory, requests, campus, engagement, opportunities, work, fit, content, reports]) app.route(PATH, part)
+for (const part of [directory, requests, campus, engagement, opportunities, work, fit, content, reports, wins]) app.route(PATH, part)
 app.route('/', checkinHook)
 
 export default app

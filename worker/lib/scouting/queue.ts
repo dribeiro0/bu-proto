@@ -96,7 +96,7 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
       'event',
       `SELECT e.id, e.title, COUNT(DISTINCT a.contact_id) || ' invited or registered' AS detail, e.date AS due_on, NULL AS owner_email, 'directory?list=engagement&event=' || e.id AS path, 1 AS open
        FROM events e CROSS JOIN event_participation a ON a.event_id = e.id JOIN scout_profiles p ON p.contact_id = a.contact_id JOIN scout_tracks t ON t.profile_id = p.id
-       WHERE e.date BETWEEN '${today}' AND '${soon}' AND e.placeholder = 0 AND a.response = '' AND ${own ? mineListSql(access) : detailSql(access)} GROUP BY e.id`,
+       WHERE e.date BETWEEN '${today}' AND '${soon}' AND e.placeholder = 0 AND a.response = '' AND t.archived_at IS NULL AND ${own ? mineListSql(access) : detailSql(access)} GROUP BY e.id`,
     ],
     [
       'objective',

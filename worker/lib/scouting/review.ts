@@ -9,7 +9,7 @@ import type { Scouting } from './context.ts'
 // can't say one thing while the routes do another.
 
 /** Kinds of change someone checking up would want to see. */
-const WATCHED = `(entity IN ('access', 'setting', 'retention') OR (entity = 'track' AND action IN ('visibility', 'deleted', 'shared', 'unshared')) OR (entity = 'campus' AND action = 'deleted')
+const WATCHED = `(entity IN ('access', 'setting', 'retention', 'win') OR (entity = 'track' AND action IN ('visibility', 'deleted', 'shared', 'unshared')) OR (entity = 'campus' AND action = 'deleted')
   OR (entity = 'person' AND action IN ('erased', 'merged', 'copied', 'member_linked')) OR (entity = 'report' AND action IN ('schedule_changed', 'corrected', 'tested')))`
 
 const SAID: Record<string, (row: Change) => string> = {
@@ -17,7 +17,14 @@ const SAID: Record<string, (row: Change) => string> = {
   'access.taken': (row) => `Took a role with a part in Scouting from ${row.from_value}`,
   'access.role': (row) => `Changed what a role can do in Scouting: ${row.from_value || 'nothing'} to ${row.to_value || 'nothing'}`,
   'setting.changed': (row) => `Changed the ${row.to_value} settings`,
-  'retention.cleared': (row) => `Cleared ${row.reason_code} old ${row.to_value === 'notes' ? 'conversations and notes' : 'check-in answers'}`,
+  'retention.cleared': (row) => (row.to_value === 'event' ? 'Cleared who came to an event, past its time' : `Cleared the words of ${row.reason_code} old conversations and notes`),
+  'win.verified': () => 'Verified a win',
+  'win.unverified': () => 'Took back a win’s verification',
+  'win.consent': (row) => `Recorded consent for a win: ${row.to_value}`,
+  'win.approved': (row) => (row.to_value === 'admin' ? 'Gave a win its final approval' : 'Approved a win, as a scout'),
+  'win.approval_withdrawn': () => 'Took back an approval of a win',
+  'win.published': () => 'Put a win on the site',
+  'win.unpublished': () => 'Took a win off the site',
   'track.visibility': (row) => (row.to_value === 'restricted' ? 'Restricted a prospect' : 'Opened a prospect to the team'),
   'track.deleted': (row) => `Deleted a ${row.from_value} record${row.reason_code === 'retention' ? ' past its time' : ''}`,
   'track.shared': () => 'Shared a record with a teammate',

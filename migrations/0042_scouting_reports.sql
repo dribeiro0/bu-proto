@@ -25,7 +25,8 @@ CREATE TABLE report_runs (
   period_start TEXT NOT NULL CHECK (period_start IS date(period_start)),
   period_end TEXT NOT NULL CHECK (period_end IS date(period_end)),
   revision INTEGER NOT NULL DEFAULT 1,
-  status TEXT NOT NULL DEFAULT 'building' CHECK (status IN ('building', 'sending', 'sent', 'partial', 'failed')),
+  -- stopped: the schedule was paused before it had all gone out.
+  status TEXT NOT NULL DEFAULT 'building' CHECK (status IN ('building', 'sending', 'sent', 'partial', 'failed', 'stopped')),
   -- The finished totals. Nobody scouted is ever named. A scout's own numbers sit under their email
   -- and leave out of the board's edition.
   data TEXT CHECK (data IS NULL OR json_valid(data)),
@@ -36,7 +37,7 @@ CREATE TABLE report_runs (
   finished_at TEXT,
   UNIQUE (schedule_id, period_start, revision),
   CHECK (period_end >= period_start),
-  CHECK (status IN ('building', 'failed') OR data IS NOT NULL)
+  CHECK (status IN ('building', 'failed', 'stopped') OR data IS NOT NULL)
 );
 CREATE INDEX report_runs_pending ON report_runs (status, lease_until);
 CREATE TABLE report_deliveries (
@@ -54,6 +55,7 @@ CREATE TABLE report_deliveries (
   UNIQUE (run_id, email)
 );
 CREATE INDEX report_deliveries_pending ON report_deliveries (status, next_attempt_at);
--- Both start paused, with nobody on them.
+-- Both start paused, set to go to Proto's own address. It's a shared mailbox, so it only gets the board's edition.
 INSERT INTO report_schedules (kind, weekday, updated_by) VALUES ('weekly', 1, 'setup');
 INSERT INTO report_schedules (kind, month_day, updated_by) VALUES ('monthly', 1, 'setup');
+INSERT INTO report_recipients (schedule_id, email, edition, added_by) SELECT id, 'hello@proto.boston', 'board', 'setup' FROM report_schedules;

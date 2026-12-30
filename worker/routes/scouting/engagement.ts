@@ -19,9 +19,10 @@ import { randomToken, sha256 } from '../../lib/crypto.ts'
 import { ApiError, idParam, readBody } from '../../lib/http.ts'
 import { lit, mineSql, notFound, personDetailSql, personSql, requireCan, scoutingOn, type Access } from '../../lib/scouting/access.ts'
 import type { Incoming } from '../../../shared/checkinFile.ts'
-import { Matcher, onTheDay, type Match } from '../../lib/scouting/attendance.ts'
+import { Matcher, onTheDay, type Landing, type Match } from '../../lib/scouting/attendance.ts'
 import { Commit } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
+import { knownBy } from '../../lib/scouting/find.ts'
 import { ensureContact } from '../../lib/scouting/people.ts'
 import { engagementSelect, toEngagement, type EngagementRow } from '../../lib/scouting/rows.ts'
 import type { AppEnv } from '../../types.ts'
@@ -84,7 +85,7 @@ app.get('/engagement', async (c) => {
   const attended = rows.filter((row) => row.status === 'attended')
   const came = new Set(attended.map((row) => row.person!.id))
   const { results: returning } = came.size
-    ? await db.prepare(`SELECT contact_id FROM event_participation WHERE attendance = 'attended' AND contact_id IN (SELECT value FROM json_each(?)) GROUP BY contact_id HAVING COUNT(*) > 1`).bind(JSON.stringify([...came])).all<{ contact_id: number }>()
+    ? await db.prepare(`SELECT contact_id FROM event_participation WHERE attendance = 'attended' AND contact_id IN (SELECT value FROM json_each(?)) GROUP BY contact_id HAVING COUNT(*) + MAX(attended_before) > 1`).bind(JSON.stringify([...came])).all<{ contact_id: number }>()
     : { results: [] }
   return c.json({
     items: (ENGAGEMENT_STATUSES as readonly string[]).includes(status) ? rows.filter((row) => row.status === status) : rows,
@@ -108,6 +109,7 @@ app.post('/engagement', async (c) => {
     .first<{ id: number; edit: number; hidden: number }>()
   if (!person || (!person.edit && !access.checkin)) throw notFound()
   if (!access.checkin) requireCan(access, 'record_attendance')
+  await requireKept(db, event.id)
   const [sheet, current] = await Promise.all([
     db.prepare('SELECT status FROM event_checkins WHERE event_id = ?').bind(event.id).first<{ status: string }>(),
     db.prepare('SELECT id, version, attendance, response, registered_on, invited_on FROM event_participation WHERE event_id = ? AND contact_id = ?').bind(event.id, person.id).first<{ id: number; version: number; attendance: string; response: string; registered_on: string | null; invited_on: string | null }>(),
@@ -173,35 +175,40 @@ async function sheet(ctx: Scouting, eventId: number): Promise<CheckinSheet> {
   const event = await eventById(db, eventId)
   // Running check-in is about the event: everyone on it shows, whether or not they're scouted, and nothing says if they are.
   const access: Access = { ...ctx.access, checkin: true }
-  const [state, helpers, rows, unclear, back] = await db.batch([
+  const [state, helpers, rows, unclear, back, cleared] = await db.batch([
     db.prepare('SELECT * FROM event_checkins WHERE event_id = ?').bind(eventId),
     db.prepare('SELECT email FROM event_checkin_helpers WHERE event_id = ? ORDER BY email').bind(eventId),
     db.prepare(`${engagementSelect(access)} WHERE a.event_id = ? AND (a.invite_private = 0 OR a.registered_on IS NOT NULL OR a.attendance <> '') ORDER BY COALESCE(c.name, a.walk_in_label) COLLATE NOCASE`).bind(eventId),
     db.prepare(`SELECT id, name, email, kind, occurred_at FROM event_import_rows WHERE event_id = ? AND status = 'unclear' ORDER BY id`).bind(eventId),
     db
-      .prepare(`SELECT COUNT(DISTINCT a.contact_id) AS n FROM event_participation a JOIN event_participation b ON b.contact_id = a.contact_id AND b.event_id <> a.event_id AND b.attendance = 'attended' JOIN events f ON f.id = b.event_id WHERE a.event_id = ? AND a.attendance = 'attended' AND f.date < ?`)
+      .prepare(`SELECT COUNT(*) AS n FROM event_participation a WHERE a.event_id = ? AND a.attendance = 'attended' AND a.contact_id IS NOT NULL AND (a.attended_before = 1 OR EXISTS
+        (SELECT 1 FROM event_participation b JOIN events f ON f.id = b.event_id WHERE b.contact_id = a.contact_id AND b.attendance = 'attended' AND f.date < ?))`)
       .bind(eventId, event.date),
+    db.prepare('SELECT * FROM event_attendance_totals WHERE event_id = ?').bind(eventId),
   ])
-  const row = state.results[0] as { status: string; code: string; form_url: string; headcount: number | null; version: number; erased_attended: number } | undefined
+  const row = state.results[0] as { status: string; code: string; form_url: string; headcount: number | null; version: number } | undefined
   // A helper needs to know who's here, not what a scout wrote about how they know.
   const people = (rows.results as unknown as EngagementRow[]).map(toEngagement(access)).map((entry) => (ctx.access.checkin ? entry : { ...entry, evidence: null }))
+  // People since cleared or erased, as numbers.
+  const was = (cleared.results[0] ?? {}) as Partial<Record<'invited' | 'registered' | 'attended' | 'no_show' | 'came_back', number>> & { cleared_at?: string | null }
   const count = (test: (entry: CheckinSheet['rows'][number]) => boolean) => people.filter(test).length
   return {
     event,
     opened: Boolean(row),
     closed: row?.status === 'closed',
+    clearedAt: was.cleared_at ?? null,
     code: row?.code ?? '',
     formUrl: row?.form_url ?? '',
     headcount: row?.headcount ?? null,
     helpers: (helpers.results as { email: string }[]).map((entry) => entry.email),
     version: row?.version ?? 0,
     totals: {
-      invited: count((entry) => entry.status === 'invited'),
-      registered: count((entry) => entry.registered),
-      attended: count((entry) => entry.status === 'attended') + (row?.erased_attended ?? 0),
+      invited: count((entry) => entry.status === 'invited') + (was.invited ?? 0),
+      registered: count((entry) => entry.registered) + (was.registered ?? 0),
+      attended: count((entry) => entry.status === 'attended') + (was.attended ?? 0),
       unidentified: count((entry) => entry.unidentified !== null && entry.status === 'attended'),
-      noShow: count((entry) => entry.status === 'no_show'),
-      returning: (back.results[0] as { n: number }).n,
+      noShow: count((entry) => entry.status === 'no_show') + (was.no_show ?? 0),
+      returning: (back.results[0] as { n: number }).n + (was.came_back ?? 0),
     },
     rows: people,
     unclear: (unclear.results as { id: number; name: string; email: string | null; kind: string; occurred_at: string }[]).map((entry) => ({
@@ -253,12 +260,18 @@ app.put('/events/:id/checkin', async (c) => {
   return c.json({ item: await sheet(ctx, event.id) })
 })
 
+/** Once an event's records are cleared, putting them back would count everyone twice. */
+async function requireKept(db: D1Database, eventId: number): Promise<void> {
+  if (await db.prepare('SELECT 1 FROM event_attendance_totals WHERE event_id = ? AND cleared_at IS NOT NULL').bind(eventId).first()) throw new ApiError(409, 'This event’s records were cleared for their age. Its totals are all that’s kept.')
+}
+
 async function openSheet(ctx: Scouting, eventId: number): Promise<EventRow> {
   const event = await eventById(ctx.db, eventId)
   const { manager } = await requireCheckin(ctx, eventId)
   const row = await ctx.db.prepare('SELECT status FROM event_checkins WHERE event_id = ?').bind(eventId).first<{ status: string }>()
   if (!row) throw new ApiError(409, 'Open check-in for this event first.')
   if (row.status === 'closed' && !manager) throw new ApiError(409, 'Check-in is closed.')
+  await requireKept(ctx.db, eventId)
   return event
 }
 
@@ -272,14 +285,18 @@ app.post('/events/:id/walk-ins', async (c) => {
   const match = matcher.match(row)
   const commit = await ctx.commit()
   // Someone we already know by that email is marked as themselves, not as a second person.
-  const target = match.status === 'unclear' ? ({ status: 'walk_in', participationId: null } as const) : match
+  const target = match.status === 'unclear' ? ({ status: 'walk_in', participationId: null } as const) : await land(ctx.db, match, ctx.me)
   attend(commit, event.id, target, { ...row, email: match.status === 'unclear' ? '' : row.email }, 'staff', input.evidence, ctx.me)
   await commit.run()
   return c.json({ item: await sheet(ctx, event.id) }, 201)
 })
 
+/** A member's contact is made as their attendance is saved, linked to them: their own record, not a second one. */
+const land = async (db: D1Database, match: Exclude<Match, { status: 'unclear' }>, by: string): Promise<Landing> =>
+  match.status === 'member' ? { status: 'person', contactId: await ensureContact(db, `m${match.memberId}`, by), participationId: null } : match
+
 /** The statement that records one person being there. The first to say so stands; a repeat changes nothing. */
-function attend(commit: Commit, eventId: number, match: Exclude<Match, { status: 'unclear' }>, row: Incoming, method: 'staff' | 'form', evidence: string, by: string): void {
+function attend(commit: Commit, eventId: number, match: Landing, row: Incoming, method: 'staff' | 'form', evidence: string, by: string): void {
   if (match.participationId !== null) {
     commit.first(
       `UPDATE event_participation SET attendance = 'attended', method = ?, evidence = ?, recorded_by = ?, recorded_at = datetime('now'), response = '',
@@ -308,13 +325,15 @@ app.post('/events/:id/identify', async (c) => {
     .first<{ id: number; version: number; walk_in_label: string; walk_in_email: string | null }>()
   if (!row) throw notFound()
   const commit = await ctx.commit()
-  if ('addToPeople' in input) {
+  // They may be in People already, as a member or added since: then it's them, not someone new.
+  const known = 'addToPeople' in input && row.walk_in_email ? await knownBy(ctx.db, row.walk_in_email) : null
+  const personKey = 'personKey' in input ? input.personKey : known?.key
+  if (!personKey) {
     commit
-      // Someone may have added them to People since they checked in. Then it's a match, not a new person.
       .first(`INSERT INTO contacts (name, email, kind, created_by) SELECT ?1, ?2, 'lead', ?3 WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE email = ?2) AND NOT EXISTS (SELECT 1 FROM members WHERE email = ?2)`, [row.walk_in_label, row.walk_in_email, ctx.me], { entity: 'person', action: 'added' })
       .and(`UPDATE event_participation SET contact_id = ${commit.newId}, walk_in_label = '', walk_in_email = NULL, version = version + 1 WHERE id = ? AND version = ? AND ${commit.gate}`, [row.id, row.version])
   } else {
-    const contactId = await ensureContact(ctx.db, input.personKey, ctx.me)
+    const contactId = await ensureContact(ctx.db, personKey, ctx.me)
     const there = await ctx.db.prepare('SELECT id FROM event_participation WHERE event_id = ? AND contact_id = ?').bind(event.id, contactId).first<{ id: number }>()
     const change = { entity: 'engagement' as const, id: there?.id ?? row.id, action: 'identified' }
     if (there) {
@@ -374,7 +393,7 @@ app.post('/events/:id/imports/:row', async (c) => {
 type Source = 'site' | 'luma' | 'google_form'
 
 /** What one matched row does to the event. Used by imports, the form and settling an unclear row. */
-function landRow(db: D1Database, gate: string, eventId: number, kind: 'registration' | 'checkin', match: Exclude<Match, { status: 'unclear' }>, row: Incoming, source: Source, by: string): D1PreparedStatement[] {
+function landRow(db: D1Database, gate: string, eventId: number, kind: 'registration' | 'checkin', match: Landing, row: Incoming, source: Source, by: string): D1PreparedStatement[] {
   const contact = match.status === 'person' ? match.contactId : null
   const label = contact === null ? row.name || row.email : ''
   const email = contact === null ? row.email || null : null
@@ -425,7 +444,7 @@ async function importRows(db: D1Database, by: string, event: EventRow, source: S
   const known = new Set(had.map((entry) => entry.external_id))
   const result: Landed = { matched: 0, walkIns: 0, unclear: 0, already: 0, rows: [] }
   /** People these rows have just put on the event, by email. */
-  const added = new Map<string, Exclude<Match, { status: 'unclear' }>>()
+  const added = new Map<string, Landing>()
   for (const row of rows) {
     if (known.has(row.externalId)) {
       result.already++
@@ -436,28 +455,30 @@ async function importRows(db: D1Database, by: string, event: EventRow, source: S
     const before = added.get(row.email)
     if (before) await matcher.landed(db, event.id, before, row)
     const match: Match = kind === 'checkin' && !onTheDay(row.at, event.date) ? { status: 'unclear', reason: `Answered on ${bostonDay(row.at)}, not the day of the event` } : matcher.match(row)
-    if (match.status === 'person') result.matched++
+    const ours = match.status === 'person' || match.status === 'member'
+    if (ours) result.matched++
     else if (match.status === 'walk_in') result.walkIns++
     else result.unclear++
-    result.rows.push({ name: row.name, email: row.email, outcome: match.status === 'person' ? 'Matched' : match.status === 'walk_in' ? 'Not in People yet' : match.reason })
+    result.rows.push({ name: row.name, email: row.email, outcome: ours ? 'Matched' : match.status === 'walk_in' ? 'Not in People yet' : match.reason })
     if (!save) continue
     const commit = await Commit.start(db, by, `import|${source}|${event.id}|${row.externalId}`)
     commit.first(
       `INSERT INTO event_import_rows (event_id, source, external_id, name, email, kind, occurred_at, status, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [event.id, source, row.externalId, row.name, row.email || null, kind, row.at, match.status === 'person' ? 'matched' : match.status, by],
+      [event.id, source, row.externalId, row.name, row.email || null, kind, row.at, ours ? 'matched' : match.status, by],
       { entity: 'checkin', id: event.id, action: kind === 'checkin' ? 'form_answer' : 'registration' },
     )
-    if (match.status !== 'unclear') {
+    const landing = match.status === 'unclear' ? null : await land(db, match, by)
+    if (landing) {
       commit
-        .add(landRow(db, commit.gate, event.id, kind, match, row, source, by))
+        .add(landRow(db, commit.gate, event.id, kind, landing, row, source, by))
         .and(
-          `UPDATE event_import_rows SET participation_id = (SELECT id FROM event_participation WHERE event_id = ? AND ${match.status === 'person' ? 'contact_id = ?' : 'walk_in_email = ?'})
+          `UPDATE event_import_rows SET participation_id = (SELECT id FROM event_participation WHERE event_id = ? AND ${landing.status === 'person' ? 'contact_id = ?' : 'walk_in_email = ?'})
            WHERE event_id = ? AND source = ? AND external_id = ? AND ${commit.gate}`,
-          [event.id, match.status === 'person' ? match.contactId : row.email, event.id, source, row.externalId],
+          [event.id, landing.status === 'person' ? landing.contactId : row.email, event.id, source, row.externalId],
         )
     }
     await commit.run()
-    if (match.status !== 'unclear' && match.participationId === null && row.email) added.set(row.email, match)
+    if (landing && landing.participationId === null && row.email) added.set(row.email, landing)
   }
   return result
 }
@@ -518,6 +539,7 @@ checkinHook.post('/api/scouting/checkin', async (c) => {
   if (!event) throw new ApiError(404, 'No open check-in has that code.')
   if (!input.name && !input.email) throw new ApiError(400, 'A name or an email is needed.')
   const at = new Date(input.submittedAt).toISOString().slice(0, 19).replace('T', ' ')
+  await requireKept(c.env.DB, event.id)
   await importRows(c.env.DB, 'checkin form', event, 'google_form', [{ externalId: input.responseId, name: input.name, email: input.email, at }], true)
   return c.json({ ok: true })
 })

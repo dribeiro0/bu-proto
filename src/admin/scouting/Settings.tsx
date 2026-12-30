@@ -84,12 +84,12 @@ function Retention({ settings, version, reload }: { settings: ScoutingSettings['
   const { data, reload: recount } = useScouting<{ item: RetentionView }>('/retention')
   const [value, setValue] = useState(settings)
   const due = data?.item.due
-  const total = due ? due.closed + due.notes + due.checkins : 0
+  const total = due ? due.archived + due.notes + due.events : 0
   const clear = async () => {
     // A little each time, so no one request does too much. Stops if a round clears nothing.
     for (let left = total; left > 0; ) {
       const { item } = await send<{ item: RetentionView }>('POST', '/retention/clear', {})
-      const next = item.due.closed + item.due.notes + item.due.checkins
+      const next = item.due.archived + item.due.notes + item.due.events
       if (next >= left) break
       left = next
     }
@@ -99,11 +99,11 @@ function Retention({ settings, version, reload }: { settings: ScoutingSettings['
   return (
     <Panel title="How long things are kept" actions={<SaveSetting name="retention" value={value} version={version} reload={reload} />}>
       <div className={styles.controls}>
-        {([['closedMonths', 'Closed and archived people'], ['notesMonths', 'Conversations and notes'], ['checkinMonths', 'Check-in answers and unmatched guests']] as const).map(([key, label]) => <label key={key}>{label}, in months<input className={ui.input} type="number" min={0} max={120} value={value[key]} onChange={(event) => setValue({ ...value, [key]: Number(event.target.value) })} /></label>)}
+        {([['checkinMonths', 'Who came to each event'], ['archivedMonths', 'Archived people'], ['notesMonths', 'Conversations and notes']] as const).map(([key, label]) => <label key={key}>{label}, in months<input className={ui.input} type="number" min={0} max={120} value={value[key]} onChange={(event) => setValue({ ...value, [key]: Number(event.target.value) })} /></label>)}
       </div>
-      <Quiet>0 keeps them until someone deletes them. Totals in reports stay as numbers.</Quiet>
-      <label className={styles.check}><input type="checkbox" checked={value.automatic} onChange={(event) => setValue({ ...value, automatic: event.target.checked })} /><span>Clear them automatically<small>A little each night. Off, nothing goes until an admin clears it here.</small></span></label>
-      {due && <Quiet>Past its time by the saved settings: {due.closed} closed or archived, {due.notes} conversations or notes, {due.checkins} check-in answers.</Quiet>}
+      <Quiet>0 keeps them until someone deletes them. An event’s totals always stay, with nobody in them. Closing a record archives it; it isn’t deleted.</Quiet>
+      <label className={styles.check}><input type="checkbox" checked={value.automatic} onChange={(event) => setValue({ ...value, automatic: event.target.checked })} /><span>Clear what’s past its time automatically<small>A little each night. Off, nothing goes until an admin clears it here.</small></span></label>
+      {due && <Quiet>Past its time by the saved settings: {due.events} {due.events === 1 ? 'event' : 'events'}, {due.archived} archived, {due.notes} conversations or notes.</Quiet>}
       {total > 0 && (sure ? <div className={styles.actions}><Act done="Cleared" work={() => clear().then(() => setSure(false))}>Clear {total} for good</Act><button type="button" className={`${ui.ghost} ${ui.small}`} onClick={() => setSure(false)}>Keep them</button></div> : <div className={styles.actions}><button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setSure(true)}>Clear them now</button></div>)}
     </Panel>
   )

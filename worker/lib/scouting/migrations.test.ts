@@ -31,7 +31,9 @@ test('they add to a database in use, change nobody’s record, and give nobody a
   assert.deepEqual(raw.prepare('PRAGMA foreign_key_check').all(), [])
   assert.equal((raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check, 'ok')
   // Nobody is scouted, nobody has a new power, nothing is set to send.
-  for (const table of ['scout_profiles', 'scout_tracks', 'scout_history', 'report_recipients']) assert.equal(after[table], 0, table)
+  for (const table of ['scout_profiles', 'scout_tracks', 'scout_history', 'win_reviews', 'win_consents']) assert.equal(after[table], 0, table)
   assert.equal((raw.prepare("SELECT COUNT(*) AS n FROM roles WHERE scouting <> '' OR content_access <> ''").get() as { n: number }).n, 0)
   assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM report_schedules WHERE enabled = 1').get() as { n: number }).n, 0)
+  // Reports are set to Proto's own address and the board's edition, and still paused.
+  assert.deepEqual(raw.prepare('SELECT DISTINCT email, edition FROM report_recipients').all().map((row) => ({ ...row })), [{ email: 'hello@proto.boston', edition: 'board' }])
 })

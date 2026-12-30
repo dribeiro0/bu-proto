@@ -14,8 +14,9 @@ test('every route refuses someone signed out, another site, and a teammate with 
   assert.ok(ROUTES.length > 75, String(ROUTES.length))
   const { request, plain, ana } = await scoutingTeam()
   await person(ana, ['builder', 'prospect'])
-  // What someone with no role may ask: who am I, my own notifications, and events they help at (none).
-  const open = new Set(['GET /notifications', 'POST /notifications/read', 'GET /events'])
+  // What someone with no role may ask: who am I, my own notifications, events they help at (none), and which wins
+  // were checked. Everyone in the portal sees the wins themselves.
+  const open = new Set(['GET /notifications', 'POST /notifications/read', 'GET /events', 'GET /wins'])
   for (const { method, path } of ROUTES) {
     const url = path.replace(':kind/:target', 'org/1').replace(':email', 'ana@proto.test').replace(':kind', 'weekly').replace(':key', path.includes('settings') ? 'general' : 'build_night').replace(/:\w+/g, '1')
     const name = `${method} ${path}`

@@ -86,6 +86,10 @@ await call('ana', 'POST', '/requests', { type: 'handoff', title: 'Take on Amara 
 await call('ben', 'POST', '/content', { title: 'Build Night recap', kind: 'video', channel: 'instagram', assets: [{ kind: 'trov', reference: '58' }] })
 const { item: win } = await call('ana', 'POST', '/content', { title: 'Accessibility project win', kind: 'win_nomination', channel: 'wins_wall', contactId: avery.id })
 await call('head', 'POST', `/content/${win.id}/step`, { version: 1, step: 'approve', consentNeeded: true })
+// Agreed to, on the Wins page as a draft, checked, and waiting on a scout and then an admin.
+await call('ana', 'PUT', `/content/${win.id}/consents`, { personName: 'Avery Kim', contactId: avery.id, channel: 'wins_wall', status: 'given', evidence: 'Said yes at Build Night' })
+const { item: nominated } = await call('head', 'POST', `/content/${win.id}/nominate`)
+await call('ana', 'PUT', `/wins/${nominated.winId}/verification`, { version: 0, verified: true, evidence: 'Listed on the hackathon’s results page' })
 for (const [email, targets] of [[null, { builders_discovered: 30, conversations: 16, event_invitations: 20, connections_made: 8 }], ['ana@example.com', { builders_discovered: 15, conversations: 8, event_invitations: 10, connections_made: 1 }], ['ben@example.com', { builders_discovered: 15 }]]) await call('head', 'PUT', '/targets', { month, scoutEmail: email, targets })
 await call('head', 'POST', '/posts', { kind: 'announcement', title: 'Spring scouting priorities', body: 'Meaningful builder conversations, Build Night participation and confirmed support needs. Check the directory before contacting someone.' })
 await call('ben', 'POST', '/posts', { kind: 'team_note', body: 'Record the next step and source whenever you add a prospect.' })

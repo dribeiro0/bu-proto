@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import type { ScoutingMe } from '../../../shared/scouting'
+import type { ScoutingMe, WinMark } from '../../../shared/scouting'
 import { ApiError } from '../../lib/api'
 import { isUnauthorized, useAuthGuard } from '../lib/session'
 import { toApiError, useApi } from '../pages/people/useApi'
@@ -103,6 +103,11 @@ export function useScoutingOpen(): boolean {
 export function useCanScout(): boolean {
   const { data } = useApi<ScoutingMe>(`${ROOT}/me`)
   return ['scout', 'head', 'admin'].includes((data ?? remembered)?.role ?? '')
+}
+
+/** The wins someone has checked. Null while Scouting is off or its answer hasn't come: then Wins work as they always did. */
+export function useWinMarks(wanted: boolean): WinMark[] | null {
+  return useApi<{ items: WinMark[] }>(wanted ? `${ROOT}/wins` : null).data?.items ?? null
 }
 
 /** Filters and open drawers live in the address, so a view can be linked and Back works. */

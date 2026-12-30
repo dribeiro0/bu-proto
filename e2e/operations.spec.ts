@@ -73,7 +73,7 @@ test('the Head runs the team view: targets, announcements, settings and a report
   await schedule.getByLabel('Add someone by portal email').fill('board@example.com')
   await schedule.getByLabel('Add someone by portal email').press('Enter')
   await schedule.getByRole('button', { name: 'Save settings' }).click()
-  await expect(page.getByText(/1 on the list/)).toBeVisible()
+  await expect(page.getByText(/Mondays.*2 on the list/)).toBeVisible()
   await page.getByRole('button', { name: 'Preview' }).first().click()
   const report = dialog(page, /^Scouting digest/)
   await report.getByRole('button', { name: 'Board’s edition' }).click()

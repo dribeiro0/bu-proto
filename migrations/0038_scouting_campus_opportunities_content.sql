@@ -14,6 +14,7 @@ CREATE TABLE campus_relationships (
   created_by TEXT NOT NULL COLLATE NOCASE,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK (state <> 'closed' OR archived_at IS NOT NULL),
   CHECK ((kind = 'organization' AND org_id IS NOT NULL) OR (kind = 'collaboration' AND org_id IS NULL AND title <> ''))
 );
 CREATE INDEX campus_relationships_list ON campus_relationships (kind, state, stage, id);

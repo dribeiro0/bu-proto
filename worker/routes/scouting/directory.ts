@@ -67,7 +67,7 @@ app.get('/people/mine', async (c) => {
   const { db, access } = await scouting(c)
   requireScout(access)
   const { results } = await db
-    .prepare(`SELECT DISTINCT c.id, c.name FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id WHERE ${access.can('see_all') ? '1' : mineListSql(access)} ORDER BY c.name COLLATE NOCASE`)
+    .prepare(`SELECT DISTINCT c.id, c.name FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id JOIN contacts c ON c.id = p.contact_id WHERE t.archived_at IS NULL AND ${access.can('see_all') ? '1' : mineListSql(access)} ORDER BY c.name COLLATE NOCASE`)
     .all<{ id: number; name: string }>()
   return c.json({ items: results })
 })
@@ -246,6 +246,8 @@ app.patch('/tracks/:id', async (c) => {
     set('state', input.state)
     set('close_reason', input.state === 'closed' ? input.closeReason! : '')
     changes.push({ ...base, action: 'state', from: track.state, to: input.state, reason: input.state === 'closed' ? input.closeReason : '' })
+    // Closing files it in the archive, and opening it again brings it back.
+    sets.push(input.state === 'closed' ? "archived_at = COALESCE(archived_at, datetime('now'))" : 'archived_at = NULL')
   }
   if (input.visibility !== undefined && input.visibility !== track.visibility) {
     requireCan(access, 'restrict', 'Only the Head of Scouting decides who knows about a prospect.')
@@ -253,8 +255,9 @@ app.patch('/tracks/:id', async (c) => {
     set('visibility', input.visibility)
     changes.push({ ...base, action: 'visibility', from: track.visibility, to: input.visibility })
   }
-  if (input.archived !== undefined && input.archived !== (track.archived_at !== null)) {
+  if (input.archived !== undefined && input.archived !== (track.archived_at !== null) && input.state === undefined) {
     requireCan(access, 'archive')
+    if (!input.archived && track.state === 'closed') throw new ApiError(422, 'It’s closed. Reopen it to bring it back.')
     sets.push(input.archived ? "archived_at = datetime('now')" : 'archived_at = NULL')
     changes.push({ ...base, action: input.archived ? 'archived' : 'restored' })
   }

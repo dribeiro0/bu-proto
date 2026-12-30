@@ -81,8 +81,9 @@ function Records({ list, team }: { list: 'builders' | 'prospects' | 'campus'; te
       <div className={styles.head}><h2>{TITLES[list]}</h2><span className={ui.dim}>{data ? `${data.total} ${data.total === 1 ? 'record' : 'records'}` : ''}</span></div>
       <div className={styles.filters}>
         <label className={ui.search}><span className={ui.srOnly}>Search</span><SearchIcon /><input type="search" className={ui.input} value={typed} onChange={(event) => { setTyped(event.target.value); if (page) set({ page: null }, true) }} placeholder="Search names, projects" autoComplete="off" /></label>
-        <Pick label="Stage" value={get('stage')} onChange={filter('stage')} options={[['', 'All stages'], ...STAGES[campus ? 'campus' : kind].map((stage) => [stage, STAGE_LABELS[stage]] as const), ['closed', 'Closed']]} />
+        <Pick label="Stage" value={get('stage')} onChange={filter('stage')} options={[['', 'All stages'], ...STAGES[campus ? 'campus' : kind].map((stage) => [stage, STAGE_LABELS[stage]] as const), ...(get('archived') ? [['closed', 'Closed'] as const] : [])]} />
         {campus ? <Pick label="Type" value={get('kind')} onChange={filter('kind')} options={[['', 'All types'], ['organization', 'Organizations'], ['collaboration', 'Collaborations']]} /> : <Pick label="Fit profile" value={profile} onChange={filter('profile')} options={profiles.map((entry) => [entry.key, entry.official ? entry.name : `${entry.name} (yours)`])} />}
+        <Pick label="Archive" value={get('archived')} onChange={(value) => set({ archived: value, stage: null, page: null }, true)} options={[['', 'Active'], ['1', 'Archive']]} />
         <button type="button" className={ui.button} aria-expanded={more} onClick={() => set({ more: more ? null : '1' }, true)}>{more ? 'Hide filters' : 'More filters'}</button>
       </div>
       {more && (
@@ -91,7 +92,6 @@ function Records({ list, team }: { list: 'builders' | 'prospects' | 'campus'; te
           <Pick label="Source" value={get('source')} onChange={filter('source')} options={[['', 'All sources'], ...(data?.sources ?? []).map((source) => [source, source] as const)]} />
           {!campus && <Pick label="Evidence" value={get('evidence')} onChange={filter('evidence')} options={[['', 'All evidence'], ['scored', 'Scored'], ['unassessed', 'Not scored']]} />}
           {!campus && <Pick label="Identity" value={get('identity')} onChange={filter('identity')} options={[['', 'All identities'], ['missing_contact', 'Missing contact info'], ['no_member', 'No linked member'], ['member', 'Linked member']]} />}
-          <Pick label="Archive" value={get('archived')} onChange={filter('archived')} options={[['', 'Current'], ['1', 'Archived']]} />
           <button type="button" className={ui.ghost} onClick={reset}>Reset filters</button>
         </div>
       )}
@@ -107,7 +107,7 @@ function Records({ list, team }: { list: 'builders' | 'prospects' | 'campus'; te
         )}
       </div>
       {(page > 0 || data?.nextPage) && <div className={styles.actions} style={{ marginTop: 12 }}><button type="button" className={ui.button} disabled={page === 0} onClick={() => set({ page: page - 1 || null })}>Previous</button><button type="button" className={ui.button} disabled={!data?.nextPage} onClick={() => set({ page: page + 1 })}>Next</button></div>}
-      <Quiet>{campus ? 'Organizations come from Orgs. Connecting with one here isn’t a formal partnership.' : 'Someone can be both a builder and a prospect. Each track has its own stage, scout and fit.'}</Quiet>
+      <Quiet>{get('archived') ? 'Closed and archived records, kept as they were. Reopen one to bring it back. ' : ''}{campus ? 'Organizations come from Orgs. Connecting with one here isn’t a formal partnership.' : 'Someone can be both a builder and a prospect. Each track has its own stage, scout and fit.'}</Quiet>
     </section>
   )
 }

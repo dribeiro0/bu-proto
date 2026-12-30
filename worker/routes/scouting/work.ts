@@ -331,13 +331,13 @@ app.patch('/tasks/:id', async (c) => {
 
 type Outcome = Omit<Dashboard['outcomes'], 'returning'> & { returned: number }
 /** How it's gone so far for the people `whose` (a condition on a track, t) covers. */
-async function outcomes(db: D1Database, whose: string): Promise<Outcome> {
+async function outcomes(db: D1Database, whose: string, scout: string | null): Promise<Outcome> {
   const row = await db
     .prepare(
-      `WITH people AS (SELECT DISTINCT p.contact_id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE t.archived_at IS NULL AND ${whose}),
-         came AS (SELECT a.contact_id, COUNT(*) AS n FROM event_participation a JOIN people ON people.contact_id = a.contact_id WHERE a.attendance = 'attended' GROUP BY a.contact_id)
-       SELECT (SELECT COALESCE(SUM(n), 0) FROM came) AS attendance, (SELECT COUNT(*) FROM came WHERE n > 1) AS returned,
-         (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status NOT IN ('connected', 'closed') AND ${whose}) AS openOpportunities,
+      `WITH people AS (SELECT DISTINCT p.contact_id FROM scout_tracks t JOIN scout_profiles p ON p.id = t.profile_id WHERE ${whose}),
+         came AS (SELECT a.contact_id, COUNT(*) + MAX(a.attended_before) AS n, COUNT(*) AS here FROM event_participation a JOIN people ON people.contact_id = a.contact_id WHERE a.attendance = 'attended' GROUP BY a.contact_id)
+       SELECT (SELECT COALESCE(SUM(here), 0) FROM came) + (SELECT COALESCE(SUM(amount), 0) FROM scout_metric_adjustments WHERE metric = 'verified_attendance' AND ${scout ? `scout_email = ${lit(scout)}` : '1'}) AS attendance, (SELECT COUNT(*) FROM came WHERE n > 1) AS returned,
+         (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status NOT IN ('connected', 'closed') AND t.archived_at IS NULL AND ${whose}) AS openOpportunities,
          (SELECT COUNT(*) FROM scout_opportunities o JOIN scout_tracks t ON t.id = o.track_id WHERE o.status = 'connected' AND ${whose}) AS connections`,
     )
     .first<Outcome>()
@@ -345,7 +345,7 @@ async function outcomes(db: D1Database, whose: string): Promise<Outcome> {
 }
 async function stagesOf(db: D1Database, whose: string): Promise<{ kind: 'builder' | 'prospect'; stage: string; n: number }[]> {
   const { results } = await db
-    .prepare(`SELECT t.kind, CASE WHEN t.state = 'closed' THEN 'closed' ELSE t.stage END AS stage, COUNT(*) AS n FROM scout_tracks t NOT INDEXED WHERE t.archived_at IS NULL AND ${whose} GROUP BY 1, 2`)
+    .prepare(`SELECT t.kind, CASE WHEN t.state = 'closed' THEN 'closed' ELSE t.stage END AS stage, COUNT(*) AS n FROM scout_tracks t NOT INDEXED WHERE (t.archived_at IS NULL OR t.state = 'closed') AND ${whose} GROUP BY 1, 2`)
     .all<{ kind: 'builder' | 'prospect'; stage: string; n: number }>()
   return results
 }
@@ -363,7 +363,7 @@ app.get('/dashboard', async (c) => {
       .prepare(
         `SELECT (SELECT COUNT(*) FROM scout_tracks WHERE kind = 'builder' AND state <> 'closed' AND archived_at IS NULL) AS builders,
            (SELECT COUNT(*) FROM scout_tracks WHERE kind = 'prospect' AND state <> 'closed' AND archived_at IS NULL) AS prospects,
-           (SELECT COUNT(*) FROM event_participation WHERE attendance = 'attended' AND contact_id IS NOT NULL) AS attended,
+           (SELECT COUNT(*) FROM event_participation WHERE attendance = 'attended' AND contact_id IS NOT NULL) + (SELECT COALESCE(SUM(amount), 0) FROM scout_metric_adjustments WHERE metric = 'verified_attendance') AS attended,
            (SELECT COUNT(*) FROM scout_opportunities WHERE status = 'connected') AS connected`,
       )
       .first<Record<'builders' | 'prospects' | 'attended' | 'connected', number>>()
@@ -388,7 +388,7 @@ app.get('/dashboard', async (c) => {
     loadQueue(ctx, own),
     loadObjectives(ctx, month),
     // Cumulative, as the prototype has it: how it's going overall, not this month's score.
-    kept(db, `outcomes:${own ? `${me}:mine` : summarySql(access)}`, () => outcomes(db, own ? mineListSql(access) : summarySql(access))),
+    kept(db, `outcomes:${own ? `${me}:mine` : summarySql(access)}`, () => outcomes(db, own ? mineListSql(access) : summarySql(access), own ? me : null)),
     own ? null : kept(db, `pipeline:${summarySql(access)}`, () => stagesOf(db, summarySql(access))),
     own ? [] : loadSchedules(ctx),
   ])

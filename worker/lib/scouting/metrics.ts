@@ -1,5 +1,6 @@
 import { METRICS, type Metric } from '../../../shared/scouting.ts'
 import { kept } from './cache.ts'
+import { STATUS_SQL } from './rows.ts'
 
 // What each number counts, written once. Every total in Scouting (cards, scouts, reports) and what
 // erasing someone leaves behind reads these, so they can't drift apart.
@@ -24,7 +25,7 @@ const EVENTS: Record<Metric, string> = {
     FROM events e CROSS JOIN event_participation a ON a.event_id = e.id WHERE a.attendance = 'attended' AND a.contact_id IS NOT NULL`,
   returning_participants: `SELECT e.date AS day, a.credited_email AS scout, a.contact_id AS unit, NULL AS track_id, a.contact_id
     FROM events e CROSS JOIN event_participation a ON a.event_id = e.id WHERE a.attendance = 'attended' AND a.contact_id IS NOT NULL
-      AND EXISTS (SELECT 1 FROM event_participation b JOIN events f ON f.id = b.event_id WHERE b.contact_id = a.contact_id AND b.attendance = 'attended' AND f.date < e.date)`,
+      AND (a.attended_before = 1 OR EXISTS (SELECT 1 FROM event_participation b JOIN events f ON f.id = b.event_id WHERE b.contact_id = a.contact_id AND b.attendance = 'attended' AND f.date < e.date))`,
   campus_connected: `SELECT occurred_on AS day, credited_email AS scout, entity_id AS unit, NULL AS track_id, NULL AS contact_id
     FROM scout_history WHERE entity = 'campus' AND action = 'stage' AND to_value = 'connected'`,
   content_published: `SELECT occurred_on AS day, credited_email AS scout, entity_id AS unit, NULL AS track_id, NULL AS contact_id
@@ -98,4 +99,37 @@ export function keepTotals(db: D1Database, column: 'contact_id' | 'track_id' | '
       )
       .bind(id),
   )
+}
+
+/** The rows of an event that `where` picks (on `a`), added to the event's own numbers. Run before they're deleted. */
+export function keepEventTotals(db: D1Database, where: string, param: number, gate = '1', cleared = false): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO event_attendance_totals (event_id, invited, registered, attended, no_show, came_back, cleared_at)
+       SELECT event_id, SUM(status = 'invited'), SUM(registered), SUM(status = 'attended'), SUM(status = 'no_show'), SUM(status = 'attended' AND back), ${cleared ? "datetime('now')" : 'NULL'}
+       FROM (SELECT a.event_id, a.registered_on IS NOT NULL AS registered, ${STATUS_SQL} AS status, a.contact_id IS NOT NULL AND (a.attended_before = 1 OR EXISTS
+               (SELECT 1 FROM event_participation b JOIN events f ON f.id = b.event_id WHERE b.contact_id = a.contact_id AND b.attendance = 'attended' AND f.date < e.date)) AS back
+             FROM event_participation a JOIN events e ON e.id = a.event_id LEFT JOIN event_checkins k ON k.event_id = a.event_id WHERE ${where} AND ${gate}) GROUP BY event_id
+       ON CONFLICT (event_id) DO UPDATE SET invited = invited + excluded.invited, registered = registered + excluded.registered, attended = attended + excluded.attended,
+         no_show = no_show + excluded.no_show, came_back = came_back + excluded.came_back, cleared_at = COALESCE(cleared_at, excluded.cleared_at)`,
+    )
+    .bind(param)
+}
+
+/** Everything one event added to the months' totals, for when its records are cleared. */
+export function keepEventMetrics(db: D1Database, eventId: number, gate: string): D1PreparedStatement[] {
+  const add = (metric: Metric, rows: string) =>
+    db
+      .prepare(
+        `INSERT INTO scout_metric_adjustments (month, metric, scout_email, amount) SELECT substr(day, 1, 7), '${metric}', COALESCE(lower(scout), ''), COUNT(*) FROM (${rows}) WHERE ${gate} GROUP BY 1, 3
+         ON CONFLICT (month, metric, scout_email) DO UPDATE SET amount = amount + excluded.amount`,
+      )
+      .bind(eventId)
+  return [
+    add('event_invitations', `${EVENTS.event_invitations} AND event_id = ?`),
+    add('verified_attendance', `${EVENTS.verified_attendance} AND e.id = ?`),
+    // Once a month each. If they came again that month, that later one still counts them.
+    add('returning_participants', `${EVENTS.returning_participants} AND e.id = ? AND NOT EXISTS (SELECT 1 FROM event_participation o JOIN events g ON g.id = o.event_id
+      WHERE o.contact_id = a.contact_id AND o.attendance = 'attended' AND o.id <> a.id AND substr(g.date, 1, 7) = substr(e.date, 1, 7))`),
+  ]
 }

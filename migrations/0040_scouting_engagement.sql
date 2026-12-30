@@ -6,14 +6,23 @@ CREATE TABLE event_checkins (
   -- The event's code in check-in answers and Luma exports, so an answer can't land on another event.
   code TEXT NOT NULL UNIQUE,
   headcount INTEGER CHECK (headcount IS NULL OR headcount >= 0),
-  -- Attended rows removed by erasure, so the event's total still adds up.
-  erased_attended INTEGER NOT NULL DEFAULT 0 CHECK (erased_attended >= 0),
   opened_by TEXT NOT NULL COLLATE NOCASE,
   opened_at TEXT NOT NULL DEFAULT (datetime('now')),
   closed_by TEXT COLLATE NOCASE,
   closed_at TEXT,
   version INTEGER NOT NULL DEFAULT 1,
   CHECK ((status = 'closed') = (closed_at IS NOT NULL AND closed_by IS NOT NULL))
+);
+-- What's left of an event once people's own records are cleared or erased: numbers, and nobody in them.
+CREATE TABLE event_attendance_totals (
+  event_id INTEGER PRIMARY KEY REFERENCES events (id) ON DELETE RESTRICT,
+  invited INTEGER NOT NULL DEFAULT 0,
+  registered INTEGER NOT NULL DEFAULT 0,
+  attended INTEGER NOT NULL DEFAULT 0,
+  no_show INTEGER NOT NULL DEFAULT 0,
+  came_back INTEGER NOT NULL DEFAULT 0,
+  -- When the whole event was cleared for its age. Nothing can be recorded on it after that.
+  cleared_at TEXT
 );
 -- Teammates Community lets run one event's check-in.
 CREATE TABLE event_checkin_helpers (
@@ -44,6 +53,8 @@ CREATE TABLE event_participation (
   recorded_at TEXT,
   -- Whose number an attendance counts toward: who invited them, or their builder track's owner then.
   credited_email TEXT COLLATE NOCASE,
+  -- 1 when an earlier attendance of theirs has since been cleared, so they still count as returning.
+  attended_before INTEGER NOT NULL DEFAULT 0 CHECK (attended_before IN (0, 1)),
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (event_id, contact_id),

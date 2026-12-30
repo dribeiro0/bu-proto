@@ -181,9 +181,11 @@ app.patch('/campus/:id', async (c) => {
   if (input.state !== undefined && input.state !== row.state) {
     set('state', input.state)
     changes.push({ ...base, action: 'state', from: row.state, to: input.state })
+    sets.push(input.state === 'closed' ? "archived_at = COALESCE(archived_at, datetime('now'))" : 'archived_at = NULL')
   }
-  if (input.archived !== undefined && input.archived !== (row.archived_at !== null)) {
+  if (input.archived !== undefined && input.archived !== (row.archived_at !== null) && input.state === undefined) {
     requireCan(ctx.access, 'archive')
+    if (!input.archived && row.state === 'closed') throw new ApiError(422, 'It’s closed. Reopen it to bring it back.')
     sets.push(input.archived ? "archived_at = datetime('now')" : 'archived_at = NULL')
     changes.push({ ...base, action: input.archived ? 'archived' : 'restored' })
   }

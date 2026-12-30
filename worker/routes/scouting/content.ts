@@ -18,6 +18,7 @@ import type { Commit } from '../../lib/scouting/commit.ts'
 import { scouting, type Scouting } from '../../lib/scouting/context.ts'
 import { looksLike, MAX_UPLOAD, mediaStore } from '../../lib/scouting/media.ts'
 import { parseTrov } from '../../lib/scouting/trov.ts'
+import { carryConsents, consentGone } from '../../lib/scouting/wins.ts'
 import type { AppEnv } from '../../types.ts'
 
 // Content and wins: someone submits, a reviewer who didn't write it approves it, and a publisher
@@ -53,12 +54,14 @@ interface Row {
   published_url: string
   takedown_needed: number
   win_id: number | null
+  /** The win it became is on the site. */
+  win_live: number
   asset_kind: 'trov' | 'file' | 'link' | null
   asset_label: string | null
 }
 // The person a submission is about only shows to someone who could open them anyway.
 const select = (access: Access) => `SELECT i.*, r.title, r.body, CASE WHEN ${access.reviewer || access.publisher ? '1' : `(i.owner_email = ${lit(access.email)} OR ${personSql(access, 'i.contact_id')})`} THEN c.name END AS person,
-  e.title AS event, e.date AS event_date, COALESCE(g.name, x.title) AS campus, a.kind AS asset_kind,
+  EXISTS (SELECT 1 FROM wins w WHERE w.id = i.win_id AND w.published = 1 AND w.placeholder = 0) AS win_live, e.title AS event, e.date AS event_date, COALESCE(g.name, x.title) AS campus, a.kind AS asset_kind,
   CASE a.kind WHEN 'trov' THEN CASE WHEN a.trov_ticket IS NOT NULL THEN 'Trov #' || a.trov_ticket ELSE COALESCE(NULLIF(a.label, ''), 'Trov artifact') END ELSE a.label END AS asset_label
   FROM content_items i JOIN content_revisions r ON r.item_id = i.id AND r.revision = i.revision LEFT JOIN contacts c ON c.id = i.contact_id LEFT JOIN events e ON e.id = i.event_id
   LEFT JOIN campus_relationships x ON x.id = i.campus_id LEFT JOIN orgs g ON g.id = x.org_id
@@ -104,8 +107,10 @@ async function load(ctx: Scouting, id: number): Promise<ContentRecord> {
   if (mine && (row.status === 'draft' || row.status === 'changes_requested')) steps.push('submit')
   if (access.reviewer && !wrote && row.status === 'submitted') steps.push('start_review')
   if (access.reviewer && !wrote && (row.status === 'submitted' || row.status === 'in_review')) steps.push('approve', 'request_changes')
-  if (access.publisher && row.status === 'ready') steps.push('schedule')
-  if (access.publisher && (row.status === 'ready' || row.status === 'scheduled')) steps.push('publish')
+  // A nomination goes out on the Wins page, with the approvals that takes, not from here.
+  const nomination = row.kind === 'win_nomination'
+  if (access.publisher && row.status === 'ready' && !nomination) steps.push('schedule')
+  if (access.publisher && (row.status === 'ready' || row.status === 'scheduled') && (!nomination || row.win_live)) steps.push('publish')
   if (access.reviewer && row.kind === 'win_nomination' && row.win_id === null && ['ready', 'scheduled', 'published'].includes(row.status)) steps.push('nominate')
   if ((mine && row.status !== 'published') || access.publisher) if (row.status !== 'withdrawn') steps.push('withdraw')
   return {
@@ -276,6 +281,7 @@ app.post('/content/:id/step', async (c) => {
     }
   } else if (input.step === 'schedule' || input.step === 'publish') {
     if (!access.publisher) throw new ApiError(403, 'A publisher has to do this.')
+    if (row.kind === 'win_nomination' && (input.step === 'schedule' || !row.win_live)) throw new ApiError(422, 'A win goes out from the Wins page. Mark it published here once it’s there.')
     if (input.step === 'schedule') {
       const at = new Date(input.at).toISOString().slice(0, 19).replace('T', ' ')
       if (Date.parse(input.at) <= Date.now()) throw new ApiError(400, 'Pick a time that hasn’t passed.', { at: 'In the past' })
@@ -315,6 +321,16 @@ app.put('/content/:id/consents', async (c) => {
       .and(`UPDATE content_items SET takedown_needed = 1, version = version + 1 WHERE id = ? AND status = 'published' AND ${commit.gate}`, [row.id])
     if (row.status === 'published') commit.notify((await reviewers(ctx)).publish, 'content_takedown', 'content', row.id)
   }
+  // The win it became hears the same answer. A no takes it off the site at once.
+  if (row.win_id !== null && input.channel === 'wins_wall') {
+    if (input.status === 'pending') commit.and(`DELETE FROM win_consents WHERE win_id = ? AND person_name = ? AND ${commit.gate}`, [row.win_id, input.personName])
+    else commit.and(
+      `INSERT INTO win_consents (win_id, person_name, contact_id, status, evidence, recorded_by) SELECT ?, person_name, contact_id, status, evidence, ? FROM content_consents
+       WHERE item_id = ? AND channel = 'wins_wall' AND person_name = ? AND ${commit.gate} ON CONFLICT (win_id, person_name) DO UPDATE SET status = excluded.status, evidence = excluded.evidence, recorded_by = excluded.recorded_by, updated_at = datetime('now')`,
+      [row.win_id, me, row.id, input.personName],
+    )
+    if (input.status !== 'given') commit.add(consentGone(ctx.db, String(row.win_id), commit.gate))
+  }
   await commit.run()
   return c.json({ item: await load(ctx, row.id) })
 })
@@ -326,11 +342,16 @@ app.post('/content/:id/nominate', async (c) => {
   if (!ctx.access.reviewer) throw new ApiError(403, 'A content reviewer has to do this.')
   if (row.kind !== 'win_nomination' || !['ready', 'scheduled', 'published'].includes(row.status)) throw new ApiError(422, 'Approve the nomination first.')
   if (row.win_id !== null) throw new ApiError(409, 'It’s already on the Wins page.')
+  // A draft there is already out of the submitter's hands, so everyone in it has to have agreed by now.
+  const ok = `(NOT EXISTS (SELECT 1 FROM content_consents c WHERE c.item_id = content_items.id AND c.channel = 'wins_wall' AND c.status <> 'given')
+    AND ((consent_needed = 0 AND contact_id IS NULL) OR EXISTS (SELECT 1 FROM content_consents c WHERE c.item_id = content_items.id AND c.channel = 'wins_wall' AND c.status = 'given')))`
+  if (!(await ctx.db.prepare(`SELECT 1 FROM content_items WHERE id = ? AND ${ok}`).bind(row.id).first())) throw new ApiError(422, 'Record everyone’s consent for the Wins Wall first.')
   const commit = await ctx.commit()
   await commit
-    .first(`UPDATE content_items SET version = version + 1 WHERE id = ? AND version = ? AND win_id IS NULL`, [row.id, row.version], { entity: 'content', id: row.id, action: 'nominated' })
+    .first(`UPDATE content_items SET version = version + 1 WHERE id = ? AND version = ? AND win_id IS NULL AND ${ok}`, [row.id, row.version], { entity: 'content', id: row.id, action: 'nominated' })
     .and(`INSERT INTO wins (project, blurb, event, placement, team, published) SELECT ?, ?, ?, 'To confirm', ?, 0 WHERE ${commit.gate}`, [row.title, row.body.slice(0, 300), row.event ?? 'To confirm', JSON.stringify(row.person ? [{ name: row.person, href: null }] : [])])
     .and(`UPDATE content_items SET win_id = last_insert_rowid() WHERE id = ? AND ${commit.gate}`, [row.id])
+    .and(carryConsents(row.id, `(SELECT win_id FROM content_items WHERE id = ${row.id})`, ctx.me, commit.gate))
     .run()
   return c.json({ item: await load(ctx, row.id) })
 })

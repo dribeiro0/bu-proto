@@ -36,6 +36,8 @@ CREATE TABLE scout_tracks (
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (profile_id, kind),
   CHECK ((state = 'closed') = (close_reason <> '')),
+  -- Closing puts a record in the archive. Nothing closed sits among the work still going on.
+  CHECK (state <> 'closed' OR archived_at IS NOT NULL),
   CHECK ((kind = 'builder' AND stage IN ('discovered', 'contacted', 'conversation', 'invited', 'engaged'))
       OR (kind = 'prospect' AND stage IN ('identified', 'researching', 'conversation', 'opportunity_identified', 'referral_review', 'connected')))
 );

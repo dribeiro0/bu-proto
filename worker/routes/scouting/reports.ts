@@ -5,7 +5,7 @@ import { bostonToday } from '../../lib/dates.ts'
 import { ApiError, idParam, parseInput, readBody } from '../../lib/http.ts'
 import { notFound, requireCan } from '../../lib/scouting/access.ts'
 import { addDays, monthRange, scouting, type Scouting } from '../../lib/scouting/context.ts'
-import { buildReport, continueRun, editionsAllowed, emailsLeft, loadSchedules, reportHtml, reportText, reportTitle, sendTest, type ReportData, type Schedule } from '../../lib/scouting/reports.ts'
+import { buildReport, continueRun, editionsAllowed, emailsLeft, loadSchedules, reportHtml, reportText, reportTitle, sendTest, stopSending, type ReportData, type Schedule } from '../../lib/scouting/reports.ts'
 import { overdue, retire } from '../../lib/scouting/retention.ts'
 import { accessReview } from '../../lib/scouting/review.ts'
 import type { AppEnv } from '../../types.ts'
@@ -62,7 +62,7 @@ app.put('/reports/schedules/:kind', async (c) => {
   const allowed = await editionsAllowed(ctx.db, ctx.team)
   for (const entry of input.recipients) {
     const most = allowed.get(entry.email)
-    if (!most) throw new ApiError(422, `${ctx.team.mate(entry.email).name} isn’t on the board or the scouting team.`, { recipients: 'Board members and scouts only' })
+    if (!most) throw new ApiError(422, `${ctx.team.mate(entry.email).name} isn’t on the board or the scouting team.`, { recipients: 'Board members, scouts and Proto’s own address only' })
     if (entry.edition === 'scouts' && most === 'board') throw new ApiError(422, `${ctx.team.mate(entry.email).name} can only get the board’s edition.`, { recipients: 'Board edition only' })
   }
   if (new Set(input.recipients.map((entry) => entry.email)).size !== input.recipients.length) throw new ApiError(400, 'Someone is on the list twice.', { recipients: 'Listed twice' })
@@ -76,6 +76,7 @@ app.put('/reports/schedules/:kind', async (c) => {
     )
     .and(`DELETE FROM report_recipients WHERE schedule_id = ? AND ${commit.gate}`, [current.id])
   for (const entry of input.recipients) commit.and(`INSERT INTO report_recipients (schedule_id, email, edition, added_by) SELECT ?, ?, ?, ? WHERE ${commit.gate}`, [current.id, entry.email, entry.edition, ctx.me])
+  if (!input.enabled) commit.add(stopSending(ctx.db, current.id, commit.gate))
   await commit.run()
   return c.json({ items: await loadSchedules(ctx) })
 })
@@ -111,11 +112,19 @@ app.post('/reports/test', async (c) => {
   return c.json({ to: ctx.me, sent: sent === 'sent' })
 })
 
+/** Nothing goes out by hand either while a report is paused. */
+async function requireOn({ db }: Scouting, runId: number): Promise<void> {
+  const row = await db.prepare('SELECT s.enabled FROM report_runs r JOIN report_schedules s ON s.id = r.schedule_id WHERE r.id = ?').bind(runId).first<{ enabled: number }>()
+  if (!row) throw notFound()
+  if (!row.enabled) throw new ApiError(409, 'This report is paused. Turn it on first.')
+}
+
 /** Try the emails that failed again. Ones that went out don't go twice. */
 app.post('/reports/runs/:id/retry', async (c) => {
   const ctx = await scouting(c)
   requireCan(ctx.access, 'manage_reports')
   const id = idParam(c)
+  await requireOn(ctx, id)
   const commit = await ctx.commit()
   await commit
     .first(`UPDATE report_runs SET status = 'sending', finished_at = NULL, lease_until = NULL WHERE id = ? AND status IN ('partial', 'failed') AND data IS NOT NULL`, [id], { entity: 'report', id, action: 'retried' })
@@ -132,6 +141,7 @@ app.post('/reports/runs/:id/correct', async (c) => {
   const body = ((await c.req.json().catch(() => null)) ?? {}) as { note?: unknown }
   const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : ''
   if (!note) throw new ApiError(400, 'Say what changed.', { note: 'Required' })
+  await requireOn(ctx, idParam(c))
   const commit = await ctx.commit()
   const id = await commit
     .first(

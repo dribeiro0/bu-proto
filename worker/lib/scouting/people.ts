@@ -1,6 +1,7 @@
 import { ApiError } from '../http.ts'
 import type { Commit } from './commit.ts'
-import { keepTotals } from './metrics.ts'
+import { keepEventTotals, keepTotals } from './metrics.ts'
+import { leaveWins } from './wins.ts'
 
 // One person, one contacts row. Finding theirs, joining two that turn out to be the same person,
 // and removing someone completely.
@@ -24,11 +25,12 @@ export async function contactFor(db: D1Database, key: string): Promise<{ contact
 export async function ensureContact(db: D1Database, key: string, by: string): Promise<number> {
   const { contactId, member } = await contactFor(db, key)
   if (contactId !== null) return contactId
-  const row = await db
-    .prepare(`INSERT INTO contacts (name, email, created_by, member_id, member_linked_by, member_linked_at) VALUES (?, ?, ?, ?, ?, datetime('now')) RETURNING id`)
+  // Two answers from one member at the same moment make one contact: the second finds the first's.
+  await db
+    .prepare(`INSERT INTO contacts (name, email, created_by, member_id, member_linked_by, member_linked_at) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT DO NOTHING`)
     .bind(member!.name, member!.email, by, member!.id, by)
-    .first<{ id: number }>()
-  return row!.id
+    .run()
+  return (await db.prepare('SELECT id FROM contacts WHERE member_id = ?').bind(member!.id).first<{ id: number }>())!.id
 }
 
 /**
@@ -39,13 +41,11 @@ export function removeScouting(db: D1Database, contactId: number, gate = '1'): D
   const run = (sql: string, ...params: (string | number)[]) => db.prepare(`${sql} AND ${gate}`).bind(...params)
   return [
     ...keepTotals(db, 'contact_id', contactId, gate),
-    run(
-      `UPDATE event_checkins SET erased_attended = erased_attended + 1 WHERE event_id IN (SELECT event_id FROM event_participation WHERE contact_id = ? AND attendance = 'attended')`,
-      contactId,
-    ),
+    keepEventTotals(db, 'a.contact_id = ?', contactId, gate),
     run('DELETE FROM event_import_rows WHERE participation_id IN (SELECT id FROM event_participation WHERE contact_id = ?)', contactId),
     run('DELETE FROM event_participation WHERE contact_id = ?', contactId),
     run('DELETE FROM scout_profiles WHERE contact_id = ?', contactId),
+    ...leaveWins(db, contactId, gate),
     // Anything of theirs that's already out needs taking down; anything still coming stops.
     run(`UPDATE content_items SET takedown_needed = 1 WHERE status = 'published' AND id IN (SELECT item_id FROM content_consents WHERE contact_id = ? AND status = 'given')`, contactId),
     run(`UPDATE content_consents SET status = 'withdrawn', person_name = 'Removed person ' || id, evidence = '', contact_id = NULL WHERE contact_id = ?`, contactId),
@@ -71,6 +71,8 @@ export async function mentionsOf(db: D1Database, name: string): Promise<{ where:
     ['Task', 'scout_tasks', "title || ' ' || detail"],
     ['Conversation', 'scout_conversations', 'body'],
     ['Content', 'content_revisions', "title || ' ' || body", 'item_id'],
+    ['Win', 'wins', "project || ' ' || blurb || ' ' || description || ' ' || team || ' ' || next_steps"],
+    ['Email in the Inbox', 'mail_messages', "subject || ' ' || text", 'thread_id'],
   ]
   const results = await db.batch<{ id: number }>(places.map(([, table, text, key = 'id']) => db.prepare(`SELECT DISTINCT ${key} AS id FROM ${table} WHERE instr(lower(${text}), lower(?)) > 0 LIMIT 20`).bind(name)))
   return results.flatMap((result, index) => result.results.map((row) => ({ where: places[index][0], id: row.id })))
@@ -112,13 +114,22 @@ export async function removeMemberScouting(db: D1Database, memberId: number): Pr
   ])
 }
 
-/** Everything Proto holds on one person, gone in one batch: the contact, their membership and sign-ups. */
+/**
+ * Everything on one person that Scouting works from, gone in one batch: their scouting, their People entry (a
+ * contact, a membership, sign-ups), and email to and from them, whether or not anyone had linked it to them.
+ * Other people's records and email stay, and so does an account they have somewhere else, like a portal sign-in.
+ */
 export async function erasePerson(db: D1Database, contactId: number, gate: string): Promise<D1PreparedStatement[]> {
   const contact = await db
     .prepare(`SELECT c.email, c.member_id, m.email AS member_email FROM contacts c LEFT JOIN members m ON m.id = c.member_id OR (c.member_id IS NULL AND m.email = c.email) WHERE c.id = ?`)
     .bind(contactId)
     .first<{ email: string | null; member_id: number | null; member_email: string | null }>()
   const emails = [...new Set([contact?.email, contact?.member_email].filter((email): email is string => Boolean(email)).map((email) => email.toLowerCase()))]
+  const threads: number[] = []
+  for (const email of emails) {
+    const { results } = await db.prepare(`SELECT DISTINCT thread_id AS id FROM mail_messages WHERE from_email = ?1 OR instr(lower(to_addrs), ?1) > 0`).bind(email).all<{ id: number }>()
+    threads.push(...results.map((row) => row.id))
+  }
   const run = (sql: string, ...params: (string | number)[]) => db.prepare(`${sql} AND ${gate}`).bind(...params)
   return [
     ...removeScouting(db, contactId, gate),
@@ -126,6 +137,13 @@ export async function erasePerson(db: D1Database, contactId: number, gate: strin
     run('DELETE FROM mail_threads WHERE contact_id = ?', contactId),
     run('DELETE FROM asks WHERE contact_id = ?', contactId),
     ...emails.flatMap((email) => [
+      run('DELETE FROM asks WHERE contact_id IS NULL AND to_email = ?', email),
+      // What they wrote, and what went to them alone. In email others were on too, only their address comes off.
+      run('DELETE FROM mail_messages WHERE from_email = ?', email),
+      run(`DELETE FROM mail_messages WHERE ${ON('to_addrs')} AND json_array_length(to_addrs) + json_array_length(cc_addrs) = 1`, `%<${email}>`, email),
+      ...['to_addrs', 'cc_addrs'].map((column) =>
+        run(`UPDATE mail_messages SET ${column} = (SELECT COALESCE(json_group_array(value), '[]') FROM json_each(${column}) WHERE NOT ${IS}) WHERE ${ON(column)}`, `%<${email}>`, email, `%<${email}>`, email),
+      ),
       run('DELETE FROM event_import_rows WHERE email = ?', email),
       run('DELETE FROM event_participation WHERE walk_in_email = ?', email),
       run('DELETE FROM rsvps WHERE email = ?', email),
@@ -135,9 +153,14 @@ export async function erasePerson(db: D1Database, contactId: number, gate: strin
       run('DELETE FROM board_interest WHERE email = ?', email),
       run('DELETE FROM members WHERE email = ?', email),
     ]),
+    // A conversation that was only theirs has nothing left in it.
+    ...(threads.length ? [run(`DELETE FROM mail_threads WHERE id IN (${threads.join(', ')}) AND NOT EXISTS (SELECT 1 FROM mail_messages m WHERE m.thread_id = mail_threads.id)`)] : []),
     run('DELETE FROM contacts WHERE id = ?', contactId),
   ]
 }
+/** An address in a list of them, bare or as "Name <address>". */
+const IS = '(lower(value) LIKE ? OR lower(value) = ?)'
+const ON = (column: string) => `(json_valid(${column}) AND EXISTS (SELECT 1 FROM json_each(${column}) WHERE ${IS}))`
 
 /** What stops two contacts from being joined as they are. */
 export async function mergeConflicts(db: D1Database, keep: number, drop: number): Promise<string[]> {
@@ -179,11 +202,21 @@ export function mergeStatements(db: D1Database, keep: number, drop: number, memb
     move('event_participation'),
     // Tracks move across; an empty second profile goes.
     run('UPDATE scout_tracks SET profile_id = (SELECT id FROM scout_profiles WHERE contact_id = ?) WHERE profile_id = (SELECT id FROM scout_profiles WHERE contact_id = ?) AND EXISTS (SELECT 1 FROM scout_profiles WHERE contact_id = ?)', keep, drop, keep),
+    // Being asked not to contact someone holds whichever record is kept, and blanks are filled from the other.
+    run(
+      `UPDATE scout_profiles SET do_not_contact = MAX(scout_profiles.do_not_contact, d.do_not_contact), headline = CASE WHEN scout_profiles.headline = '' THEN d.headline ELSE scout_profiles.headline END,
+         project = CASE WHEN scout_profiles.project = '' THEN d.project ELSE scout_profiles.project END, profile_url = CASE WHEN scout_profiles.profile_url = '' THEN d.profile_url ELSE scout_profiles.profile_url END,
+         interests = CASE WHEN scout_profiles.interests = '[]' THEN d.interests ELSE scout_profiles.interests END,
+         member_evidence = CASE WHEN scout_profiles.member_evidence = '' THEN d.member_evidence ELSE scout_profiles.member_evidence END, version = scout_profiles.version + 1
+       FROM scout_profiles d WHERE scout_profiles.contact_id = ? AND d.contact_id = ?`,
+      keep,
+      drop,
+    ),
     run('DELETE FROM scout_profiles WHERE contact_id = ? AND EXISTS (SELECT 1 FROM scout_profiles WHERE contact_id = ?)', drop, keep),
     move('scout_profiles'),
     move('campus_people', 'contact_id', 'OR IGNORE'),
     move('event_guests', 'contact_id', 'OR IGNORE'),
-    ...['interactions', 'follow_ups', 'intros', 'deals', 'asks', 'mail_threads', 'content_items', 'content_consents'].map((table) => move(table)),
+    ...['interactions', 'follow_ups', 'intros', 'deals', 'asks', 'mail_threads', 'content_items', 'content_consents', 'win_consents'].map((table) => move(table)),
     move('intros', 'lead_id'),
     move('scout_opportunities', 'target_contact_id'),
     // The kept row fills its own gaps from the other before it goes.

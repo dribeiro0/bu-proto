@@ -27,16 +27,17 @@ npm run limits:scouting   # what every page costs on Cloudflare's free plan
 | `worker/lib/scouting/cache.ts` | Team totals, kept until something changes |
 | `worker/lib/scouting/find.ts` | One search over everyone Proto already knows |
 | `worker/lib/scouting/review.ts`, `retention.ts` | Who can get in; how long things are kept |
+| `worker/lib/scouting/wins.ts` | Checking a win, and what it takes to publish one |
 | `shared/checkinFile.ts` | Reading Luma and Google Forms files, in the browser |
 | `src/admin/scouting/` | The pages. `tones.ts` says what each color means |
-| `migrations/0035` to `0042` | Its tables |
+| `migrations/0035` to `0043` | Its tables |
 
 ## Who gets in
 
-A president sets **Talent Scouting** (Scout or Head of Scouting) and **Scouting content** (reviewer or publisher) on a role, on the Roles page. The migrations give nobody anything. Presidents and admins have full access.
+A president sets **Talent Scouting** (Scout or Head of Scouting) and **Scouting content** (reviewer or publisher) on a role, on the Roles page. The migrations give nobody anything. Owners, admins and presidents have full access. Being able to sign in to the portal, or being on the board, isn't that.
 
 - **Scouts** see everyone's builders and team-visible prospects in summary. Notes, conversations, fit and opportunities open only for people they look after.
-- **The Head** opens every record, reassigns, sets targets, runs reports, and can restrict a prospect so only its scouts know it exists.
+- **The Head** opens every record, reassigns, sets targets, runs reports, and can restrict a prospect so only its scouts know they're one. The person is still in People, where anyone in the portal sees their name and email, but nothing there says they're being scouted.
 - **The board** gets totals and announcements. Groups under 5 aren't given exactly.
 - **Community** runs event check-in, and can name helpers for one event.
 
@@ -52,7 +53,21 @@ Scouting keeps no people of its own. Each person is their one row in People, and
 
 - Nobody is brought in by themselves. Someone is added when a scout adds them.
 - From a sign-up, only the name and email come over. What they wrote on the form stays there.
-- Two people with the same name and no shared email are asked about, never joined. An admin can merge two records.
+- Two people with the same name and no shared email are asked about, never joined. An admin can merge two records, and “asked not to be contacted” stays on whichever is kept.
+- Student home accounts (PR #64) aren't one of the sources. Scouting never reads, changes or deletes them.
+
+**Reaching out is done by hand**, from a scout's own accounts or Proto's. Scouting sends nothing to anyone it scouts. Someone who asked not to be contacted is marked on their record, and only the Head can start a new track for them.
+
+## Wins
+
+Checking a win and publishing it are separate, on the win's own page under Wins.
+
+- **Verified:** a scout, the Head or an admin says how they know it happened. It shows as a small check; hover it, or tab to it, to see who checked and whether it's published. It's for the portal only, and a verified win can stay a draft for good. No existing win starts out verified. Changing who won what, where or when takes it off.
+- **Published** takes three things, in this order: consent from everyone named, any one scout's approval, then an admin's or owner's final approval. The Head and admins count as scouts, but nobody gives both approvals.
+- Changing what a win says starts the approvals again, and a published one has to come off the site first. Someone refusing, or changing their mind, takes it off at once.
+- A nomination needs its consents recorded before it can become even a draft on the Wins page. They go along with it.
+
+The Worker checks this wherever a win is saved: the Wins editor, the Devpost import, Discord's `/win`, the Claude tools and nominations. Wins already on the site when Scouting is switched on stay there. **With Scouting off, none of this applies** and Wins work as before, except that nobody who said no can be published.
 
 ## Cloudflare's free plan
 
@@ -67,31 +82,47 @@ If the day's rows ever run out, the whole site's database stops answering until 
 
 ## Reports
 
-A weekly digest and a monthly report, each with a scouts' edition and a board edition. Both start paused with nobody on them. Send me a test sends one to whoever presses it, five times a day at most.
+A weekly digest and a monthly report, each with a scouts' edition and a board edition. Both are set to go to **hello@proto.boston**, and start paused. Send me a test sends one to whoever presses it, five times a day at most.
 
-- Only scouts and board members can be on a list, and each is checked again as it sends.
-- Reports stop at 30 emails a day (Settings), and always leave 15 of the provider's 100 for the rest of Proto, after that day's list emails.
+- hello@ only ever gets the board's edition: totals, with small groups left vague. If the portal's Inbox receives that address, everyone in the portal can read what arrives there, and Claude summarizes it as it does any email.
+- No edition names anyone, or says what an announcement said. It gives numbers and a link to the portal.
+- **Pausing stops it at once**, even halfway through a list, and nothing can be sent by hand while it's paused. Turning it on again starts with the next one due.
+- Scouts and board members can be added. Each is checked again right before their email goes.
+- Reports stop at 30 emails a day (Settings), and leave 15 of the provider's 100 free, after that day's list emails. Other emails the site sends aren't counted.
 - Each person gets each report once, however often the job runs. If the provider's quota is used up, the rest wait for the next day. After five days a report gives up.
 
 ## How long things are kept
 
-Settings, How long things are kept. It starts at 24 months for closed people, 24 for conversations and notes, and 12 for check-in answers, and **clears nothing until an admin turns it on** or presses Clear. Totals stay as numbers. An admin can save a copy of what's held on someone, or erase them from the whole portal; erasing also says where teammates' own words may still name them.
+Admins set this under Settings, How long things are kept.
+
+| | Starts at | Then |
+|---|---|---|
+| Who was invited, registered and came to an event, check-in answers, guest lists | 12 months after the event | Deleted, a few events a night |
+| Archived builders and prospects | No end | Kept until an admin sets one |
+| Conversations and notes | No end | Kept until an admin sets one; then the words go and the date stays |
+
+- **An event's numbers stay** when its people go: invited, registered, attended, no-shows and returning, and every monthly total. Nothing in them says who. Someone who came before still counts as returning for the events that are left. After that nothing more can be recorded on the event.
+- **Closing a record archives it.** It leaves the lists, the queue and reminders, and stays whole, with the same people able to open it. Directory has an Active and Archive switch; reopening brings a record back. An archived record is the same row with a date on it, so whatever we do with old records later starts from everything they had.
+- An admin can turn the automatic clearing off, or save a copy of what's held on someone.
+
+**Erasing someone** (admins only) removes their scouting, archived or not; their People entry, membership and sign-ups; email to and from them, linked or not; and their name on wins they'd agreed to. In email others were part of, only their address comes off. It doesn't touch a student home account, a portal sign-in or anyone else's records. It ends by saying where teammates' own words still name them.
 
 D1 keeps 7 days of restore points on the free plan, so something cleared can come back for a week if the database is restored.
 
 ## Switching it on
 
 1. Run `scripts/scouting-preflight.sql` and review who has full access. They'll be able to open every scouting record.
-2. Agree the privacy policy text and how long notes are kept. The current policy says we keep only what people type into our forms. It doesn't cover scouting notes, attendance or scoring, and this change leaves it as it is.
-3. Apply the migrations to the preview database and try it there.
+2. Agree the privacy policy text. The current policy says we keep only what people type into our forms. It doesn't cover scouting notes, attendance or scoring, and this change leaves it as it is.
+3. Apply the migrations to the preview database, set `SCOUTING_ENABLED` to `"on"` under `previews.vars` on a branch, and try it there. Previews leave it off otherwise.
 4. Note a D1 restore point (`npx wrangler d1 time-travel info DB`), then deploy. `npm run deploy` applies the migrations first, then the code.
 5. Set the roles, then set `SCOUTING_ENABLED` to `"on"` and deploy again.
-6. Turn on reports under Dashboard, Team overview, Delivery settings. Both start paused, with nobody on them.
+6. Turn on reports under Dashboard, Team overview, Delivery settings. Both start paused, set to hello@proto.boston.
 
 ## Rolling back
 
 - **Anything wrong:** set `SCOUTING_ENABLED` to `"off"` and deploy. The data stays.
 - **The code:** redeploy the version before. The new tables can stay where they are.
+- **Wins** go back to being published by whoever runs Wins, with no approvals.
 - **One limit:** `0035` lets a contact have no email. Once someone without one exists, code from before this change can fail on them, so give them an email or remove them before going back that far.
 - **A D1 restore** also undoes every sign-up since, so it's the last resort.
 
@@ -101,7 +132,7 @@ The working plan: Luma says who registered, and each event's own Google Form say
 
 1. Directory, Engagement, pick the event, Event check-in, Open.
 2. Form and helpers: paste the form's link. Its QR code appears.
-3. Afterwards, Import: the form's CSV, Luma's guest list, or RSVPs from our own site. If a column isn't recognised, pick it from the list; the choice is remembered. Preview first. Importing twice is safe.
+3. Afterwards, Import: the form's CSV, Luma's guest list, or RSVPs from our own site. If a column isn't recognised, pick it from the list; the choice is remembered. Preview first. Importing twice is safe. Members are matched by their membership email, even if nobody had made a contact for them.
 4. Settle anything under "Needs a person to decide", then close check-in.
 
 To have answers arrive as they're sent, set a long random `CHECKIN_HOOK_SECRET` (`wrangler secret put CHECKIN_HOOK_SECRET`) and add this to the form (Extensions, Apps Script), with a trigger for On form submit. The event's code is on its check-in page.
@@ -138,4 +169,4 @@ Built and tested with made-up data. These need a real check:
 
 ## Still to decide
 
-What counts as an engaged builder, the Fit Meter's criteria and weights, who reviews which opportunities, how long notes are kept, and what history people see. The first three are settings.
+What counts as an engaged builder, the Fit Meter's criteria and weights, who reviews which opportunities, and whether archived records or notes should ever have an end. All are settings.
