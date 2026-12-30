@@ -6,7 +6,7 @@ import { as, dialog } from './people'
 test('a win is verified and stays a draft, then goes out once everyone has said yes', async ({ browser }) => {
   const [admin, ana, plain] = [await as(browser, 'admin'), await as(browser, 'ana'), await as(browser, 'plain')]
   await admin.goto('/admin/wins/new')
-  await expect(admin.getByLabel('Published')).not.toBeChecked()
+  await expect(admin.getByRole('switch', { name: /^Published/ })).not.toBeChecked()
   await admin.getByLabel('Project', { exact: true }).fill('Lamp Post')
   await admin.getByLabel('Hackathon or competition').fill('HackMIT')
   await admin.getByLabel('Placement').fill('1st overall')
@@ -37,7 +37,7 @@ test('a win is verified and stays a draft, then goes out once everyone has said 
 
   // Too soon.
   await admin.reload()
-  await admin.getByLabel('Published').check()
+  await admin.getByRole('switch', { name: /^Published/ }).check()
   await admin.getByRole('button', { name: 'Save changes' }).click()
   await expect(admin.getByRole('alert').filter({ hasText: 'consent' })).toBeVisible()
   await admin.getByRole('button', { name: 'Discard' }).click()
@@ -55,7 +55,7 @@ test('a win is verified and stays a draft, then goes out once everyone has said 
   await admin.reload()
   await admin.getByRole('button', { name: 'Give final approval' }).click()
   await expect(admin.getByText('Everything’s in.', { exact: false })).toBeVisible()
-  await admin.getByLabel('Published').check()
+  await admin.getByRole('switch', { name: /^Published/ }).check()
   await admin.getByRole('button', { name: 'Save changes' }).click()
   await expect(admin.getByText('It’s on the site.', { exact: false })).toBeVisible()
   const items = (await (await admin.request.get('/api/content/wins')).json()).items as { project: string }[]
