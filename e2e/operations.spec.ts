@@ -101,6 +101,19 @@ test('campus: an organization and a collaboration', async ({ browser }) => {
   await expect(record.getByText('President')).toBeVisible()
 })
 
+test('turning a phone can’t leave the page wider than its screen', async ({ browser }) => {
+  const page = await as(browser, 'head', { viewport: { width: 375, height: 740 } })
+  await page.goto('/admin/scouting/directory?list=engagement')
+  await expect(page.getByRole('button', { name: 'Engagement & opportunities' })).toBeVisible()
+  // The highlight behind the picked tab, still where a wide screen had it.
+  const over = await page.getByRole('group', { name: 'Directory' }).evaluate((group) => {
+    const highlight = [...group.children].find((child) => child.tagName === 'SPAN') as HTMLElement
+    highlight.style.transform = 'translate(600px, 0)'
+    return document.documentElement.scrollWidth - innerWidth
+  })
+  expect(over).toBe(0)
+})
+
 test('the dashboard’s Closed bar opens the archive, where closed records are', async ({ browser }) => {
   const page = await as(browser, 'head')
   const { item } = await made(page, 'POST', '/people', { name: 'Priya Raman', tracks: ['builder'] })
