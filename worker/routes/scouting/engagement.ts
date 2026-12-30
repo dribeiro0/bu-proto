@@ -216,7 +216,7 @@ async function sheet(ctx: Scouting, eventId: number): Promise<CheckinSheet> {
       name: entry.name,
       email: entry.email,
       kind: entry.kind,
-      reason: entry.kind === 'checkin' && !onTheDay(entry.occurred_at, event.date) ? `Answered on ${bostonDay(entry.occurred_at)}, not the day of the event` : 'More than one person this could be',
+      reason: entry.kind === 'checkin' && !onTheDay(entry.occurred_at, event.date) ? `Answered on ${bostonDay(entry.occurred_at)}, not the day of the event` : entry.email ? 'More than one person this could be' : 'Only a name, and someone else has it too',
     })),
   }
 }
@@ -446,7 +446,7 @@ async function importRows(db: D1Database, by: string, event: EventRow, source: S
   /** People these rows have just put on the event, by email. */
   const added = new Map<string, Landing>()
   for (const row of rows) {
-    if (known.has(row.externalId)) {
+    if (known.has(row.externalId) || (kind === 'checkin' && matcher.repeated(row))) {
       result.already++
       continue
     }
@@ -455,6 +455,7 @@ async function importRows(db: D1Database, by: string, event: EventRow, source: S
     const before = added.get(row.email)
     if (before) await matcher.landed(db, event.id, before, row)
     const match: Match = kind === 'checkin' && !onTheDay(row.at, event.date) ? { status: 'unclear', reason: `Answered on ${bostonDay(row.at)}, not the day of the event` } : matcher.match(row)
+    if (kind === 'checkin') matcher.answered(row)
     const ours = match.status === 'person' || match.status === 'member'
     if (ours) result.matched++
     else if (match.status === 'walk_in') result.walkIns++

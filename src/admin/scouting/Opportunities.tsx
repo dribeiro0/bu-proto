@@ -23,7 +23,7 @@ export function OpportunityList({ team }: { team: boolean }) {
       {data && (
         <div className={ui.panelFlush}>
           {data.items.length === 0 ? <div className={ui.empty}><h2>No opportunities match</h2><p>Track one from a builder’s or prospect’s record.</p></div> : (
-            <table className={ui.table}>
+            <table className={`${ui.table} ${styles.cards}`}>
               <thead><tr>{['Opportunity', 'Person', 'Interest', 'Status', 'Owner', 'Outcome or next step'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
               <tbody>{data.items.map((item) => (
                 <tr key={item.id}>
@@ -39,7 +39,7 @@ export function OpportunityList({ team }: { team: boolean }) {
           )}
         </div>
       )}
-      <Quiet>A review, an introduction and a connection are separate steps. None of them gives anyone access or membership.</Quiet>
+      <Quiet after>A review, an introduction and a connection are separate steps. None of them gives anyone access or membership.</Quiet>
       {open > 0 && <OpportunityDrawer key={open} id={open} onClose={() => { set({ opportunity: null }); reload() }} />}
     </section>
   )

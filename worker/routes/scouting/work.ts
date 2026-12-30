@@ -115,8 +115,21 @@ app.put('/targets', async (c) => {
   if (!official && scout !== me) throw new ApiError(403, 'You can propose your own targets. The Head of Scouting sets everyone else’s.')
   const current = await loadTargets(ctx.db, input.month)
   let told = false
-  for (const [metric, value] of Object.entries(input.targets) as [Metric, number][]) {
+  for (const [metric, value] of Object.entries(input.targets) as [Metric, number | null][]) {
     const row = current.find((entry) => entry.metric === metric && entry.scout_email === (scout ?? ''))
+    if (value === null) {
+      // Left empty: a scout takes back what they asked for, and whoever sets targets takes the whole thing away.
+      if (!row || (!official && row.proposed === null)) continue
+      const commit = await ctx.commit(`:${metric}`)
+      const whole = official || row.target === null
+      commit.first(
+        whole ? 'DELETE FROM scout_targets WHERE month = ? AND metric = ? AND scout_email = ?' : `UPDATE scout_targets SET proposed = NULL, proposed_at = NULL, version = version + 1, updated_at = datetime('now') WHERE month = ? AND metric = ? AND scout_email = ?`,
+        [input.month, metric, scout ?? ''],
+        { entity: 'target', id: 0, action: official ? 'removed' : 'withdrawn', from: String(row.target ?? row.proposed ?? ''), reason: `${input.month}.${metric}`, credited: scout },
+      )
+      await commit.run()
+      continue
+    }
     if (official ? row?.target === value && row.proposed === null : (row?.proposed ?? row?.target) === value) continue
     const commit = await ctx.commit(`:${metric}`)
     commit.first(

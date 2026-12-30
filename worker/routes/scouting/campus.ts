@@ -10,7 +10,7 @@ import { keepTotals } from '../../lib/scouting/metrics.ts'
 import { ensureContact } from '../../lib/scouting/people.ts'
 import { CONVERSATION_SELECT, toConversations, toHistory, toTask, type ConversationRow, type HistoryDbRow, type TaskRow } from '../../lib/scouting/rows.ts'
 import { assertAssignable } from '../../lib/scouting/team.ts'
-import { afterMove, ownerChange } from '../../lib/scouting/transfers.ts'
+import { afterMove, expireTransfers, ownerChange } from '../../lib/scouting/transfers.ts'
 import type { AppEnv } from '../../types.ts'
 import { proposeTransfer } from './requests.ts'
 
@@ -181,7 +181,8 @@ app.patch('/campus/:id', async (c) => {
   if (input.state !== undefined && input.state !== row.state) {
     set('state', input.state)
     changes.push({ ...base, action: 'state', from: row.state, to: input.state })
-    sets.push(input.state === 'closed' ? "archived_at = COALESCE(archived_at, datetime('now'))" : 'archived_at = NULL')
+    if (input.state === 'closed') sets.push("archived_at = COALESCE(archived_at, datetime('now'))")
+    else if (row.state === 'closed') sets.push('archived_at = NULL')
   }
   if (input.archived !== undefined && input.archived !== (row.archived_at !== null) && input.state === undefined) {
     requireCan(ctx.access, 'archive')
@@ -194,6 +195,7 @@ app.patch('/campus/:id', async (c) => {
     const commit = await ctx.commit()
     commit.first(`UPDATE campus_relationships SET ${sets.join(', ')}, version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?`, [...params, row.id, input.version], changes[0])
     for (const change of changes.slice(1)) commit.also(change)
+    if (input.state === 'closed' || input.archived) expireTransfers(commit, 'campus', row.id)
     await commit.run()
   }
   return c.json({ item: await load(ctx, row.id) })

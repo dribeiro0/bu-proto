@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test'
-import { as, dialog } from './people'
+import { as, dialog, expect, test } from './people.ts'
 
 // A win from draft to the site, on the portal's own Wins pages: checked, agreed to, approved twice.
 
@@ -25,15 +24,15 @@ test('a win is verified and stays a draft, then goes out once everyone has said 
   await plain.goto('/admin/wins')
   const mark = plain.getByRole('row', { name: /Lamp Post/ }).getByRole('img', { name: /Verified by Ana Reyes.*Not published/ })
   await expect(mark).toBeVisible()
-  const shown = () => mark.evaluate((element) => getComputedStyle(element, '::after').visibility)
-  expect(await shown()).toBe('hidden')
+  const shown = () => mark.evaluate((element) => getComputedStyle(element, '::after').display)
+  expect(await shown()).toBe('none')
   await mark.hover()
-  expect(await shown()).toBe('visible')
+  expect(await shown()).toBe('block')
   await plain.mouse.move(0, 0)
   await plain.getByRole('link', { name: 'Lamp Post' }).focus()
   await plain.keyboard.press('Tab')
   await expect(mark).toBeFocused()
-  expect(await shown()).toBe('visible')
+  expect(await shown()).toBe('block')
 
   // Too soon.
   await admin.reload()

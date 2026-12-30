@@ -2,7 +2,7 @@
 
 A section of the portal at `/admin/scouting` for finding builders and founders, keeping up with them, and connecting them to events, people and opportunities. Four pages: Dashboard, Directory, Content & Wins, Scouts.
 
-It ships **switched off**. Nothing answers, runs or shows until `SCOUTING_ENABLED` is `"on"` in `wrangler.jsonc`.
+It's **on** wherever the site is deployed: `SCOUTING_ENABLED` is `"on"` in `wrangler.jsonc`, for production and previews. Setting it to `"off"` and deploying is the emergency switch: nothing answers, runs or shows, and the data stays.
 
 ## Look around
 
@@ -67,7 +67,7 @@ Checking a win and publishing it are separate, on the win's own page under Wins.
 - Changing what a win says starts the approvals again, and a published one has to come off the site first. Someone refusing, or changing their mind, takes it off at once.
 - A nomination needs its consents recorded before it can become even a draft on the Wins page. They go along with it.
 
-The Worker checks this wherever a win is saved: the Wins editor, the Devpost import, Discord's `/win`, the Claude tools and nominations. Wins already on the site when Scouting is switched on stay there. **With Scouting off, none of this applies** and Wins work as before, except that nobody who said no can be published.
+The Worker checks this wherever a win is saved: the Wins editor, the Devpost import, Discord's `/win`, the Claude tools and nominations. Wins already on the site when Scouting was first deployed stay there. **With Scouting off, none of this applies** and Wins work as before, except that nobody who said no can be published.
 
 ## Cloudflare's free plan
 
@@ -109,13 +109,15 @@ Admins set this under Settings, How long things are kept.
 
 D1 keeps 7 days of restore points on the free plan, so something cleared can come back for a week if the database is restored.
 
-## Switching it on
+## Before the first deploy
+
+Deploying this turns it on, so these come first.
 
 1. Run `scripts/scouting-preflight.sql` and review who has full access. They'll be able to open every scouting record.
 2. Agree the privacy policy text. The current policy says we keep only what people type into our forms. It doesn't cover scouting notes, attendance or scoring, and this change leaves it as it is.
-3. Apply the migrations to the preview database, set `SCOUTING_ENABLED` to `"on"` under `previews.vars` on a branch, and try it there. Previews leave it off otherwise.
-4. Note a D1 restore point (`npx wrangler d1 time-travel info DB`), then deploy. `npm run deploy` applies the migrations first, then the code.
-5. Set the roles, then set `SCOUTING_ENABLED` to `"on"` and deploy again.
+3. Apply the migrations to the preview database (`npx wrangler d1 migrations apply bu-proto-preview --remote`), push the branch to the team's repository, and try it on its preview. Previews send no email.
+4. Note a D1 restore point (`npx wrangler d1 time-travel info DB`), then deploy. `npm run deploy` applies the migrations first, then the code. From then on, attendance over 12 months old is cleared each night, unless an admin turns that off in Settings.
+5. Give people their roles on the Roles page. Until someone is a scout or the Head, only admins and presidents can use it, and publishing a win takes two of them.
 6. Turn on reports under Dashboard, Team overview, Delivery settings. Both start paused, set to hello@proto.boston.
 
 ## Rolling back

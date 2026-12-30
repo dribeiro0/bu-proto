@@ -219,7 +219,8 @@ export const toOpportunity = (access: Access, team: Team) => (row: OpportunityRo
   status: row.status,
   interest: row.interest,
   interestScope: row.interest_scope,
-  reviewRequired: row.review_required === 1,
+  // Until it's under way, today's policy decides, as it does when they press the button.
+  reviewRequired: row.status === 'needs_discussion' ? access.settings.opportunities[row.type].review : row.review_required === 1,
   nextStep: row.next_step,
   dueOn: row.due_on,
   outcome: row.outcome,

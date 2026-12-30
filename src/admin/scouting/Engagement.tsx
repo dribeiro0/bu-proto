@@ -37,7 +37,7 @@ export function EngagementList({ team, scout }: { team: boolean; scout: boolean 
           <div style={{ marginBlock: 12 }}><Stats items={[{ label: 'Invited, registered or attended', value: data.totals.reached }, { label: 'Registered, awaiting check-in', value: data.totals.awaiting }, { label: 'Verified attendance', value: data.totals.attended }, { label: 'Returning participants', value: data.totals.returning }]} /></div>
           <div className={ui.panelFlush}>
             {data.items.length === 0 ? <div className={ui.empty}><h2>No engagement records match</h2><p>Record who you invited, or run check-in at an event.</p></div> : (
-              <table className={ui.table}>
+              <table className={`${ui.table} ${styles.cards}`}>
                 <thead><tr><th scope="col">Person</th><th scope="col">Event</th><th scope="col">Status</th><th scope="col">Recorded</th><th scope="col"><span className={ui.srOnly}>Update</span></th></tr></thead>
                 <tbody>{data.items.map((item) => (
                   <tr key={item.id}>
@@ -51,10 +51,10 @@ export function EngagementList({ team, scout }: { team: boolean; scout: boolean 
               </table>
             )}
           </div>
-          <Quiet>One record per person and event. An RSVP isn’t attendance: that needs a check-in or someone who saw them.</Quiet>
+          <Quiet after>One record per person and event. An RSVP isn’t attendance: that needs a check-in or someone who saw them.</Quiet>
         </>
       )}
-      {!scout && <Quiet>Pick an event, then open its check-in.</Quiet>}
+      {!scout && <Quiet after>Pick an event, then open its check-in.</Quiet>}
       {editing === 'new' && <EngagementForm onDone={reload} onClose={() => setEditing(null)} />}
       {editing && editing !== 'new' && <EngagementForm person={editing.person!} eventId={editing.event.id} current={editing} onDone={reload} onClose={() => setEditing(null)} />}
       {checkin > 0 && me.checkin && <Checkin id={checkin} onClose={() => { set({ checkin: null }); reload() }} />}

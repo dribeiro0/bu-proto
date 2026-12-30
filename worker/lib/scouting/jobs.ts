@@ -28,7 +28,11 @@ async function reports(env: Env, now: Date): Promise<void> {
     // One run per schedule and period, whatever else happens: the table's own rule.
     if (period) await db.prepare('INSERT OR IGNORE INTO report_runs (schedule_id, period_start, period_end, created_at) VALUES (?, ?, ?, ?)').bind(schedule.id, period.from, period.to, stamp).run()
   }
-  const open = await db.prepare(`SELECT id FROM report_runs WHERE status IN ('building', 'sending') AND (lease_until IS NULL OR lease_until < ?) ORDER BY id LIMIT 1`).bind(stamp).first<{ id: number }>()
+  // One that's only trying an address again, or waiting to, doesn't hold up one that hasn't gone out.
+  const open = await db.prepare(`SELECT r.id FROM report_runs r WHERE r.status IN ('building', 'sending') AND (r.lease_until IS NULL OR r.lease_until < ?1)
+      AND (r.status = 'building' OR NOT EXISTS (SELECT 1 FROM report_deliveries d WHERE d.run_id = r.id AND d.status = 'pending')
+        OR EXISTS (SELECT 1 FROM report_deliveries d WHERE d.run_id = r.id AND d.status = 'pending' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= ?1)))
+      ORDER BY r.status = 'sending' AND NOT EXISTS (SELECT 1 FROM report_deliveries d WHERE d.run_id = r.id AND d.status = 'pending' AND d.attempts = 0), r.id LIMIT 1`).bind(stamp).first<{ id: number }>()
   if (open) await continueRun(env, await loadTeam(env), open.id, now)
 }
 

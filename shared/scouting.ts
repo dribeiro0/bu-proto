@@ -533,7 +533,8 @@ export const targetsInput = z.strictObject({
   month: monthInput,
   /** Null is the whole team's. */
   scoutEmail: z.union([teammate, z.null()]),
-  targets: z.partialRecord(z.enum(METRICS), z.number().int().min(0).max(100_000)),
+  /** Null takes one away. */
+  targets: z.partialRecord(z.enum(METRICS), z.number().int().min(0).max(100_000).nullable()),
 })
 export const objectiveInput = z.strictObject({ month: monthInput, title: line(160), detail: optional(1000), dueOn: optionalDay, ownerEmail: z.union([teammate, z.null()]) })
 export const objectivePatch = z.strictObject({
@@ -1114,5 +1115,5 @@ export interface WinCheck {
   admin: { by: Mate; at: string } | null
   /** Everything it takes: Published can be switched on. */
   ready: boolean
-  can: { check: boolean; scout: boolean; admin: boolean; takeBack: boolean }
+  can: { check: boolean; scout: boolean; admin: boolean; /** An admin or owner: gives or takes back the final approval. */ final: boolean }
 }

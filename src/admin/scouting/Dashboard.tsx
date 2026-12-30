@@ -112,7 +112,7 @@ function Announcements({ posts, reload }: { posts: Post[]; reload: () => void })
           submit="Post"
           done="Posted"
           fields={[{ key: 'title', label: 'Title' }, { key: 'body', label: 'Message', type: 'area' }, { key: 'important', label: 'Keep it at the top', type: 'check' }, { key: 'expiresOn', label: 'Take down after', type: 'date', hint: 'Optional.' }]}
-          note="Scouts and the board both see this, and it goes in reports. Leave out anything about a particular person."
+          note="Scouts and the board both see this here. Reports only say how many there were. Leave out anything about a particular person."
           onSave={(values, key) => send('POST', '/posts', { ...values, kind: 'announcement' }, key).then(reload)}
           onClose={() => setPosting(false)}
         />
@@ -147,7 +147,7 @@ export function TargetForm({ month, scout, official, onDone, onClose }: { month:
       initial={Object.fromEntries(data.items.map((card) => [card.metric, card.proposed ?? card.target ?? '']))}
       fields={METRICS.map((metric) => ({ key: metric, label: METRIC_LABELS[metric], type: 'number' as const }))}
       note={official ? 'Leave one empty to have no target for it.' : 'These count once the Head of Scouting sets them.'}
-      onSave={(values, key) => send('PUT', '/targets', { month, scoutEmail: scout, targets: Object.fromEntries(Object.entries(values).filter(([, value]) => value !== '').map(([metric, value]) => [metric, Number(value)])) }, key).then(onDone)}
+      onSave={(values, key) => send('PUT', '/targets', { month, scoutEmail: scout, targets: Object.fromEntries(Object.entries(values).map(([metric, value]) => [metric, value === '' ? null : Number(value)])) }, key).then(onDone)}
       onClose={onClose}
     />
   )
@@ -244,7 +244,7 @@ function Bars({ counts, stages, list }: { counts: Record<string, number>; stages
   const max = Math.max(1, ...all.map((stage) => counts[stage] ?? 0))
   return all.map((stage) => (
     <div key={stage} className={styles.bar}>
-      <Link className={styles.name} to={`/admin/scouting/directory?list=${list}&scope=team&stage=${stage}`}>{STAGE_LABELS[stage]}</Link>
+      <Link className={styles.name} to={`/admin/scouting/directory?list=${list}&scope=team&stage=${stage}${stage === 'closed' ? '&archived=1' : ''}`}>{STAGE_LABELS[stage]}</Link>
       <span className={styles.track} aria-hidden="true"><span style={{ width: `${((counts[stage] ?? 0) / max) * 100}%` }} /></span>
       <b>{counts[stage] ?? 0}</b>
     </div>

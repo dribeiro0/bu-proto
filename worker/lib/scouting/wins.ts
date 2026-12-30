@@ -135,7 +135,7 @@ export async function winCheck(db: D1Database, access: Access, admin: AdminSessi
       check: access.scout,
       scout: access.scout && row.scout_by === null && !live,
       admin: access.role === 'admin' && row.consented === 1 && row.scout_by !== null && row.scout_by.toLowerCase() !== access.email && row.admin_by === null && !live,
-      takeBack: !live && ((row.scout_by !== null && access.scout) || (row.admin_by !== null && access.role === 'admin')),
+      final: access.role === 'admin',
     },
   }
 }

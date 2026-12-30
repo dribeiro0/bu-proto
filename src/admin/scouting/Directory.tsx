@@ -73,6 +73,7 @@ function Records({ list, team }: { list: 'builders' | 'prospects' | 'campus'; te
   const { data, error, loading } = useScouting<{ items: (PersonRow | CampusRow)[]; total: number; sources: string[]; nextPage: number | null }>(`/${campus ? 'campus' : 'people'}?${query}`)
   const filter = (name: string) => (value: string) => set({ [name]: value, page: null }, true)
   const filtered = ['stage', 'source', 'evidence', 'identity', 'archived', 'kind'].some((name) => get(name)) || q !== ''
+  const archiveOnly = get('archived') === '1' && q === '' && !['stage', 'source', 'evidence', 'identity', 'kind'].some((name) => get(name))
   const reset = () => { setTyped(''); set({ q: null, stage: null, source: null, evidence: null, identity: null, sort: null, archived: null, kind: null, page: null }) }
   const page = Number(get('page')) || 0
 
@@ -98,16 +99,16 @@ function Records({ list, team }: { list: 'builders' | 'prospects' | 'campus'; te
       <Problem>{error?.message}</Problem>
       <div className={ui.panelFlush} style={{ marginTop: 12 }} aria-busy={loading || undefined}>
         {data?.items.length === 0 ? (
-          <div className={ui.empty}><h2>{filtered ? 'No matching records' : team ? 'Nothing here yet' : 'Nothing of yours yet'}</h2>{filtered ? <button type="button" className={ui.button} onClick={reset}>Reset filters</button> : <p>{team ? 'Use Add record to start.' : 'Use Add record, or claim someone from Everyone’s.'}</p>}</div>
+          <div className={ui.empty}><h2>{archiveOnly ? 'Nothing in the archive' : filtered ? 'No matching records' : team ? 'Nothing here yet' : 'Nothing of yours yet'}</h2>{archiveOnly ? <p>A record goes here when it’s closed or archived.</p> : filtered ? <button type="button" className={`${ui.button} ${styles.centered}`} onClick={reset}>Reset filters</button> : <p>{team ? 'Use Add record to start.' : 'Use Add record, or claim someone from Everyone’s.'}</p>}</div>
         ) : (
-          <table className={`${ui.table} ${styles.tight}`}>
+          <table className={`${ui.table} ${styles.tight} ${styles.cards}`}>
             <thead><tr>{(campus ? ['Organization or collaboration', 'Stage', 'Linked', 'Next step', 'Scout'] : ['Name', 'Stage', 'Fit', kind === 'builder' ? 'Attended' : 'Opportunities', 'Next step', 'Scout']).map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
             <tbody>{data?.items.map((row) => ('personId' in row ? <Person key={row.trackId} row={row} /> : <Campus key={row.id} row={row} />))}</tbody>
           </table>
         )}
       </div>
       {(page > 0 || data?.nextPage) && <div className={styles.actions} style={{ marginTop: 12 }}><button type="button" className={ui.button} disabled={page === 0} onClick={() => set({ page: page - 1 || null })}>Previous</button><button type="button" className={ui.button} disabled={!data?.nextPage} onClick={() => set({ page: page + 1 })}>Next</button></div>}
-      <Quiet>{get('archived') ? 'Closed and archived records, kept as they were. Reopen one to bring it back. ' : ''}{campus ? 'Organizations come from Orgs. Connecting with one here isn’t a formal partnership.' : 'Someone can be both a builder and a prospect. Each track has its own stage, scout and fit.'}</Quiet>
+      <Quiet after>{get('archived') ? 'Closed and archived records, kept as they were. Reopen one to bring it back. ' : ''}{campus ? 'Organizations come from Orgs. Connecting with one here isn’t a formal partnership.' : 'Someone can be both a builder and a prospect. Each track has its own stage, scout and fit.'}</Quiet>
     </section>
   )
 }

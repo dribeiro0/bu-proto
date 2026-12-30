@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test'
-import { as, day, dialog } from './people'
+import { as, day, dialog, expect, test } from './people.ts'
 
 // Scouting on top of what Proto already has: people it knows, files it didn't write, and its settings.
 

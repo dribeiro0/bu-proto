@@ -24,15 +24,20 @@ export function afterMove(commit: Commit, kind: Movable, id: number, from: strin
       if (to) commit.and(`DELETE FROM scout_collaborators WHERE track_id = ? AND email = ? AND ${gate}`, [id, to])
     } else if (to) commit.and(`DELETE FROM campus_scouts WHERE relationship_id = ? AND email = ? AND ${gate}`, [id, to])
   }
+  // Any other transfer someone had asked for is about an owner who no longer has it.
+  expireTransfers(commit, kind, id, keepRequest)
+  return commit.notify([to], 'assigned', kind, id).notify([from], 'moved', kind, id)
+}
+
+/** End whatever was still being asked about who has a record: it moved, or it's been put away. */
+export function expireTransfers(commit: Commit, kind: Movable, id: number, keepRequest?: number): Commit {
   const requestColumn = `${kind}_id`
   const swapColumn = kind === 'objective' ? null : `swap_${kind}_id`
-  // Any other transfer someone had asked for is about an owner who no longer has it.
-  commit.and(
+  return commit.and(
     `UPDATE scout_requests SET status = 'expired', version = version + 1, updated_at = datetime('now')
-     WHERE type IN ('handoff', 'exchange') AND status = 'open' AND id IS NOT ? AND (${requestColumn} = ?${swapColumn ? ` OR ${swapColumn} = ?` : ''}) AND ${gate}`,
+     WHERE type IN ('handoff', 'exchange') AND status = 'open' AND id IS NOT ? AND (${requestColumn} = ?${swapColumn ? ` OR ${swapColumn} = ?` : ''}) AND ${commit.gate}`,
     [keepRequest ?? null, id, ...(swapColumn ? [id] : [])],
   )
-  return commit.notify([to], 'assigned', kind, id).notify([from], 'moved', kind, id)
 }
 
 export const ownerChange = (kind: Movable, id: number, from: string | null, to: string | null, reason = ''): Change => ({

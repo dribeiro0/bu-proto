@@ -66,7 +66,7 @@ export function WinChecks({ id, changed, onSite }: { id: number; changed: boolea
             <span className={styles.grow}>{step.name}<span className={styles.sub}>{step.done ? `${step.done.by.name}, ${dayText(step.done.at)}` : step.as === 'scout' ? 'Any one scout' : 'After everyone’s consent and a scout’s approval, from someone else'}</span></span>
             {step.done ? <State tone="good">Approved</State> : <State>Waiting</State>}
             {!changed && step.can && <Act done="Approved" work={approve(step.as, true)}>{step.verb}</Act>}
-            {!changed && step.done && item.can.takeBack && <Act done="Taken back" work={approve(step.as, false)}>Take back</Act>}
+            {!changed && step.done && (step.as === 'scout' ? item.can.check : item.can.final) && !item.published && <Act done="Taken back" work={approve(step.as, false)}>Take back</Act>}
           </li>
         ))}
       </ul>

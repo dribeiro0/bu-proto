@@ -25,6 +25,8 @@ export class Matcher {
   private readonly names = new Map<string, number>()
   private readonly onEvent = new Map<number, number>()
   private readonly walkIns = new Map<string, number>()
+  /** Who's here by name alone, and when each answered, where an answer said. */
+  private readonly nameless = new Map<string, (string | null)[]>()
   /** Members with no contact, by email. */
   private readonly members = new Map<string, number>()
 
@@ -33,7 +35,7 @@ export class Matcher {
     const emails = JSON.stringify([...new Set(rows.map((row) => row.email).filter(Boolean))])
     const nameless = JSON.stringify([...new Set(rows.filter((row) => !row.email).map((row) => row.name.toLowerCase()))])
     const wanted = '(SELECT value FROM json_each(?1))'
-    const [contacts, linked, present, members, people] = await db.batch([
+    const [contacts, linked, present, members, people, here] = await db.batch([
       db.prepare(`SELECT id, lower(email) AS email FROM contacts WHERE email IN ${wanted}`).bind(emails),
       db.prepare(`SELECT c.id, lower(m.email) AS email FROM members m JOIN contacts c ON c.member_id = m.id WHERE m.email IN ${wanted}`).bind(emails),
       db
@@ -45,10 +47,18 @@ export class Matcher {
         .bind(emails, eventId),
       db.prepare(`SELECT m.id, lower(m.email) AS email FROM members m WHERE m.email IN ${wanted} AND NOT EXISTS (SELECT 1 FROM contacts c WHERE c.member_id = m.id OR c.email = m.email)`).bind(emails),
       // Names aren't indexed, so everyone is only read when an answer has nothing else to go by.
-      ...(nameless === '[]' ? [] : [db.prepare(`SELECT lower(trim(name)) AS name, COUNT(*) AS n FROM (SELECT name FROM contacts UNION ALL SELECT name FROM members) WHERE lower(trim(name)) IN ${wanted} GROUP BY 1`).bind(nameless)]),
+      ...(nameless === '[]' ? [] : [db.prepare(`SELECT lower(trim(name)) AS name, COUNT(*) AS n FROM (SELECT name FROM contacts UNION ALL SELECT name FROM members) WHERE lower(trim(name)) IN ${wanted} GROUP BY 1`).bind(nameless),
+        db
+          .prepare(
+            `SELECT lower(trim(name)) AS name, occurred_at AS at FROM event_import_rows WHERE event_id = ?2 AND kind = 'checkin' AND email IS NULL AND lower(trim(name)) IN ${wanted}
+             UNION ALL SELECT lower(trim(walk_in_label)), NULL FROM event_participation WHERE event_id = ?2 AND attendance = 'attended' AND contact_id IS NULL AND walk_in_email IS NULL AND lower(trim(walk_in_label)) IN ${wanted}`,
+          )
+          .bind(nameless, eventId),
+      ]),
     ])
     const matcher = new Matcher()
     for (const row of [...contacts.results, ...linked.results] as unknown as Known[]) matcher.byEmail.set(row.email, (matcher.byEmail.get(row.email) ?? new Set()).add(row.id))
+    for (const row of (here?.results ?? []) as { name: string; at: string | null }[]) matcher.nameless.set(row.name, [...(matcher.nameless.get(row.name) ?? []), row.at])
     for (const row of members.results as unknown as Known[]) matcher.members.set(row.email, row.id)
     for (const row of (people?.results ?? []) as { name: string; n: number }[]) matcher.names.set(row.name, row.n)
     for (const row of present.results as { id: number; contact_id: number | null; email: string | null }[]) {
@@ -71,6 +81,17 @@ export class Matcher {
     else this.walkIns.set(row.email, made.id)
   }
 
+  /** The same answer that already came another way: the form's script and its sheet give it different ids. */
+  repeated(row: Incoming): boolean {
+    if (row.email || !row.name) return false
+    const at = (stamp: string) => Date.parse(`${stamp.replace(' ', 'T')}Z`)
+    return (this.nameless.get(row.name.toLowerCase()) ?? []).some((stamp) => stamp !== null && Math.abs(at(stamp) - at(row.at)) <= SAME_ANSWER)
+  }
+  /** A name that has now answered, for the rest of the file. */
+  answered(row: Incoming): void {
+    if (!row.email && row.name) this.nameless.set(row.name.toLowerCase(), [...(this.nameless.get(row.name.toLowerCase()) ?? []), row.at])
+  }
+
   match(row: Incoming): Match {
     if (row.email) {
       const ids = [...(this.byEmail.get(row.email) ?? [])]
@@ -83,9 +104,13 @@ export class Matcher {
       return { status: 'walk_in', participationId: this.walkIns.get(row.email) ?? null }
     }
     if (this.names.has(row.name.toLowerCase())) return { status: 'unclear', reason: 'Only a name, and someone in People has it' }
+    // Two people can share a name, and one person can answer twice. Only someone who was there knows which.
+    if (this.nameless.has(row.name.toLowerCase())) return { status: 'unclear', reason: 'Someone by that name is already here, and there’s no email to tell them apart' }
     return { status: 'walk_in', participationId: null }
   }
 }
+/** How far apart one answer's two times can be. */
+const SAME_ANSWER = 60_000
 
 /** A check-in answered on another day isn't proof of being at this one. Half past midnight still counts as the night. */
 export function onTheDay(at: string, eventDate: string): boolean {

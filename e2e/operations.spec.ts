@@ -1,9 +1,8 @@
-import { expect, test } from '@playwright/test'
-import { as, day, dialog } from './people'
+import { as, day, dialog, expect, made, test } from './people.ts'
 
 // Scouting in a real browser on a real local D1: check-in, content, the team view and campus.
 // Who may do what is covered case by case in worker/routes/scouting/*.test.ts; here it's that the
-// screens work and agree. Tests run in order on one database, and later ones use what earlier ones made.
+// screens work and agree. Each test starts from a fresh database and makes what it needs.
 
 test('check-in: a form’s answers import, and a walk-in gets matched', async ({ browser }) => {
   const page = await as(browser, 'community')
@@ -57,6 +56,7 @@ test('content is reviewed by someone else and published by a publisher', async (
 
 test('the Head runs the team view: targets, announcements, settings and a report', async ({ browser }) => {
   const page = await as(browser, 'head')
+  await made(await as(browser, 'ana'), 'POST', '/people', { name: 'Leo Martins', tracks: ['prospect'] })
   await page.goto('/admin/scouting?view=team')
   await page.getByRole('button', { name: 'Edit targets' }).click()
   await dialog(page, /^Targets for/).getByLabel('Builders discovered').fill('30')
@@ -101,12 +101,45 @@ test('campus: an organization and a collaboration', async ({ browser }) => {
   await expect(record.getByText('President')).toBeVisible()
 })
 
-test('it works on a phone, with nothing wider than the screen', async ({ browser }) => {
-  const page = await as(browser, 'ana', { viewport: { width: 375, height: 740 } })
-  for (const path of ['', '?view=team', '/directory', '/directory?list=campus&scope=team', '/directory?list=engagement&scope=team', '/directory?list=opportunities&scope=team', '/content?scope=team', '/scouts']) {
-    await page.goto(`/admin/scouting${path}`)
-    await expect(page.getByRole('main').getByText('Loading…')).toHaveCount(0)
-    await page.waitForLoadState('networkidle')
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), path).toBeLessThanOrEqual(0)
-  }
+test('the dashboard’s Closed bar opens the archive, where closed records are', async ({ browser }) => {
+  const page = await as(browser, 'head')
+  const { item } = await made(page, 'POST', '/people', { name: 'Priya Raman', tracks: ['builder'] })
+  await made(page, 'PATCH', `/tracks/${item.builder!.id}`, { version: 1, state: 'closed', closeReason: 'completed' })
+  await page.goto('/admin/scouting?view=team')
+  await page.getByRole('region', { name: 'Builder outreach' }).getByRole('link', { name: 'Closed' }).click()
+  await expect(page.getByRole('row', { name: /Priya Raman/ })).toContainText('Closed')
 })
+
+// A phone, a tablet, the narrowest the sidebar allows, a small laptop and a big one.
+const WIDTHS = [375, 834, 900, 1024, 1440]
+for (const [part, paths] of [
+  ['the dashboard, content and scouts', ['', '?view=team', '/content?scope=team', '/scouts', '/scouts?scout=ana@example.com']],
+  ['the directory and a record', ['/directory', '/directory?list=prospects', '/directory?list=campus', '/directory?list=engagement', '/directory?list=opportunities', '/directory?archived=1', '/directory?person=']],
+] as const) {
+  test(`${part} fit every screen, with nothing cut off`, async ({ browser }) => {
+    const page = await as(browser, 'head')
+    // Long enough to find a column that only just fits.
+    const { item } = await made(page, 'POST', '/people', { name: 'Alexandria Montgomery-Whitfield', tracks: ['builder', 'prospect'], headline: 'Open-source networking project for campus labs', project: 'x', nextStep: 'Review the founder referral with everyone', nextDue: day(4) })
+    await made(page, 'PATCH', `/tracks/${item.prospect!.id}`, { version: 1, stage: 'opportunity_identified' })
+    await made(page, 'POST', '/opportunities', { trackId: item.prospect!.id, type: 'technical_collaborator', title: 'Technical collaborator introduction' })
+    await made(page, 'POST', '/campus', { kind: 'collaboration', title: 'Accessibility and hardware', project: 'Explore a hardware collaboration' })
+    await made(page, 'POST', '/requests', { type: 'review', title: 'Review the founder opportunity', to: 'ana@example.com', dueOn: day(3), record: { kind: 'track', id: item.builder!.id } })
+    const { items } = (await (await page.request.get('/api/admin/scouting/events')).json()) as { items: { id: number; title: string }[] }
+    await made(page, 'POST', '/engagement', { eventId: items.find((event) => event.title.endsWith('2'))!.id, contactId: item.id, status: 'attended', evidence: 'At the door' })
+    for (const path of paths) {
+      await page.goto(`/admin/scouting${path}${path.endsWith('person=') ? item.id : ''}`)
+      await page.waitForLoadState('networkidle')
+      await expect(page.getByText('Loading…')).toHaveCount(0)
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 800 })
+        const over = await page.evaluate(() => {
+          const wide = (element: Element) => element.scrollWidth - element.clientWidth
+          // The page itself, and everything that would scroll sideways inside it.
+          return [document.documentElement, ...document.querySelectorAll('main *, dialog[open], dialog[open] *')].filter((element) => wide(element) > 1 && element.clientWidth > 0 && /auto|scroll/.test(getComputedStyle(element).overflowX) && !element.matches('input, textarea, select')).map((element) => `${element.tagName} ${element.textContent?.slice(0, 40)} by ${wide(element)}`)
+            .concat(document.documentElement.scrollWidth > innerWidth ? ['the page'] : [])
+        })
+        expect(over, `${path || '/'} at ${width}`).toEqual([])
+      }
+    }
+  })
+}

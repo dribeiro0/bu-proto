@@ -1,9 +1,8 @@
-import { expect, test } from '@playwright/test'
-import { as, day, dialog } from './people'
+import { as, day, dialog, expect, made, test } from './people.ts'
 
 // Scouting in a real browser on a real local D1: the people, handoffs and opportunities.
 // Who may do what is covered case by case in worker/routes/scouting/*.test.ts; here it's that the
-// screens work and agree. Tests run in order on one database, and later ones use what earlier ones made.
+// screens work and agree. Each test starts from a fresh database and makes what it needs.
 
 test('a scout adds a builder, logs a conversation and moves them along', async ({ browser }) => {
   const page = await as(browser, 'ana')
@@ -39,6 +38,8 @@ test('a scout adds a builder, logs a conversation and moves them along', async (
 
 test('the Fit Meter scores from evidence and says what’s missing', async ({ browser }) => {
   const page = await as(browser, 'ana')
+  const { item } = await made(page, 'POST', '/people', { name: 'Avery Chen', tracks: ['builder'] })
+  await made(page, 'POST', `/tracks/${item.builder!.id}/conversations`, { kind: 'meeting', happenedOn: day(-1), body: 'Talked about the prototype' })
   await page.goto('/admin/scouting/directory')
   await page.getByRole('link', { name: 'Avery Chen' }).click()
   const record = dialog(page, 'Avery Chen')
@@ -80,6 +81,8 @@ test('a handoff moves a prospect once the other scout accepts, and the first los
   await ben.goto('/admin/scouting')
   await ben.getByRole('button', { name: /Notifications 1 unread/ }).click()
   await dialog(ben, 'Notifications').getByRole('link', { name: 'Take on Leo Martins' }).click()
+  // Opened, so it's read.
+  await expect(ben.getByRole('button', { name: 'Notifications', exact: true, includeHidden: true })).toBeVisible()
   await dialog(ben, 'Take on Leo Martins').getByRole('button', { name: 'Accept' }).click()
   await expect(dialog(ben, 'Take on Leo Martins').getByText('Settled by Ben Osei')).toBeVisible()
   await ana.reload()
@@ -89,6 +92,7 @@ test('a handoff moves a prospect once the other scout accepts, and the first los
 
 test('a VC introduction goes through interest, someone else’s review, and proof', async ({ browser }) => {
   const [ben, head] = [await as(browser, 'ben'), await as(browser, 'head')]
+  await made(ben, 'POST', '/people', { name: 'Leo Martins', tracks: ['prospect'] })
   await ben.goto('/admin/scouting/directory?list=prospects')
   await ben.getByRole('link', { name: 'Leo Martins' }).click()
   await dialog(ben, 'Leo Martins').getByRole('button', { name: 'Track opportunity' }).click()
@@ -121,10 +125,12 @@ test('a VC introduction goes through interest, someone else’s review, and proo
 
 test('the board sees totals; a teammate with no role sees nothing', async ({ browser }) => {
   const board = await as(browser, 'board')
+  await made(await as(browser, 'ana'), 'POST', '/people', { name: 'Leo Martins', tracks: ['prospect'] })
   await board.goto('/admin/scouting')
   await expect(board.getByText('Prospect relationships')).toBeVisible()
   await expect(board.getByText('Fewer than 5').first()).toBeVisible()
   await expect(board.getByRole('button', { name: 'Add record' })).toHaveCount(0)
+  await expect(board.getByText('Leo Martins')).toHaveCount(0)
   await board.goto('/admin/scouting/directory?list=prospects&scope=team')
   await expect(board.getByText('This part isn’t yours')).toBeVisible()
   const plain = await as(browser, 'plain')

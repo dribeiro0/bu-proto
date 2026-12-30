@@ -43,7 +43,7 @@ function Body() {
       {data && (
         <div className={ui.panelFlush}>
           {data.items.length === 0 ? <div className={ui.empty}><h2>No submissions here</h2><p>Submit a photo, a video or a win worth sharing.</p></div> : (
-            <table className={ui.table}>
+            <table className={`${ui.table} ${styles.cards}`}>
               <thead><tr>{['Submission', 'Channel', 'Source', 'Review status', 'Owner'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
               <tbody>{data.items.map((item) => (
                 <tr key={item.id}>

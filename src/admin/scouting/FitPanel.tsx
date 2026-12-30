@@ -43,11 +43,14 @@ function Evidence({ person, track, profile, last, onDone, onClose }: { person: P
   const save = useSave()
   const toast = useToast()
   const detail = track.private!
+  // Evidence that has since gone (attendance past its year, a link taken off) has to be picked again.
+  const still = new Set([...detail.artifacts.map((item) => `artifact:${item.id}`), ...detail.conversations.map((item) => `conversation:${item.id}`), ...person.engagement.filter((item) => item.status === 'attended').map((item) => `participation:${item.id}`)])
+  const kept = (reference: string) => (still.has(reference) ? reference : '')
   // Start from the last review where the criteria are the same ones. New weights make new criteria, matched by order.
   const [draft, setDraft] = useState<Record<number, Draft>>(() =>
     Object.fromEntries(profile.criteria.map((criterion, index) => {
       const before = last && (last.answers.find((answer) => answer.criterionId === criterion.id) ?? (last.versionId !== profile.versionId ? last.answers[index] : undefined))
-      return [criterion.id, { rating: before?.rating === null || before?.rating === undefined ? '' : String(before.rating), evidence: before?.evidenceKind === 'link' ? 'link' : before?.evidenceKind ? `${before.evidenceKind}:${before.evidenceRef}` : '', url: before?.evidenceUrl ?? '', note: before?.note ?? '', observedOn: before?.observedOn ?? todayIn() }]
+      return [criterion.id, { rating: before?.rating === null || before?.rating === undefined ? '' : String(before.rating), evidence: before?.evidenceKind === 'link' ? 'link' : before?.evidenceKind ? kept(`${before.evidenceKind}:${before.evidenceRef}`) : '', url: before?.evidenceUrl ?? '', note: before?.note ?? '', observedOn: before?.observedOn ?? todayIn() }]
     })),
   )
   const [tried, setTried] = useState<Meter | null>(null)
@@ -111,17 +114,17 @@ function Weights({ base, own, onDone, onClose }: { base: FitProfile; own: boolea
       onClose={onClose}
       onSubmit={() => void save.run(async (key) => { const reply = await send<{ key: string }>('POST', '/fit/profiles', { ...(!own && { key: base.key, baseVersion: base.version }), name, description: base.description, trackKind: base.trackKind, minCoverage: coverage, criteria }, key); toast('Saved'); onDone(reply.key); onClose() })}
     >
-      <label>Name<input className={ui.input} value={name} onChange={(event) => setName(event.target.value)} /></label>
+      <label className={styles.field}>Name<input className={ui.input} value={name} onChange={(event) => setName(event.target.value)} /></label>
       {criteria.map((entry, index) => (
         <div key={entry.key} className={styles.weight}>
-          <input className={ui.input} style={{ gridColumn: 1 }} aria-label={`Criterion ${index + 1}`} value={entry.label} onChange={(event) => change(index, { label: event.target.value })} />
+          <input className={ui.input} aria-label={`Criterion ${index + 1}`} value={entry.label} onChange={(event) => change(index, { label: event.target.value })} />
           <b>{entry.weight}</b>
           <input type="range" min={0} max={100} step={5} aria-label={`${entry.label} weight`} value={entry.weight} onChange={(event) => change(index, { weight: Number(event.target.value) })} />
           <button type="button" className={`${ui.ghost} ${ui.small}`} onClick={() => setCriteria(criteria.filter((_, at) => at !== index))}>Remove<span className={ui.srOnly}> {entry.label}</span></button>
         </div>
       ))}
       <button type="button" className={ui.button} disabled={criteria.length >= 12} onClick={() => setCriteria([...criteria, { key: `c_${crypto.randomUUID().slice(0, 8).replaceAll('-', '')}`, label: 'New criterion', guidance: '', weight: 10 }])}>Add criterion</button>
-      <label>Evidence needed before a score shows (%)<input className={ui.input} type="number" min={1} max={100} value={coverage} onChange={(event) => setCoverage(Number(event.target.value))} /></label>
+      <label className={styles.field}>Evidence needed before a score shows (%)<input className={ui.input} type="number" min={1} max={100} value={coverage} onChange={(event) => setCoverage(Number(event.target.value))} /></label>
       <Quiet>Never score age, gender, race, nationality, disability, grades, school prestige or follower counts.</Quiet>
     </FormDialog>
   )

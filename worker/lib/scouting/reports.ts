@@ -316,7 +316,8 @@ export async function continueRun(env: Env, team: Team, runId: number, now = new
     }
     const left = (await db.prepare(`SELECT SUM(status = 'pending') AS pending, SUM(status = 'failed') AS failed, SUM(status IN ('accepted', 'logged')) AS done FROM report_deliveries WHERE run_id = ?`).bind(run.id).first<{ pending: number | null; failed: number | null; done: number | null }>())!
     if (!left.pending) {
-      const status = !left.failed ? 'sent' : left.done ? 'partial' : 'failed'
+      // Nobody was left on it to send to: that isn't sent.
+      const status = left.failed ? (left.done ? 'partial' : 'failed') : left.done ? 'sent' : 'stopped'
       await db.prepare(`UPDATE report_runs SET status = ?, finished_at = datetime('now') WHERE id = ? AND status = 'sending'`).bind(status, run.id).run()
       if (left.failed) await tellHeads(db, team, run.id)
     }

@@ -22,7 +22,7 @@ import { ApiError } from '../http.ts'
 //
 // Scouting looks its roles up itself on each request, so losing one takes effect at once.
 
-/** Off until an admin of the site turns it on (wrangler.jsonc): no route answers and no job runs. */
+/** The emergency switch (wrangler.jsonc). Anything but "on": no route answers and no job runs. */
 export const scoutingOn = (env: Env): boolean => import.meta.env.DEV || (env as { SCOUTING_ENABLED?: string }).SCOUTING_ENABLED === 'on'
 
 const RANK = { scout: 1, head: 2, admin: 3 } as const

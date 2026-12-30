@@ -149,7 +149,8 @@ export function State({ tone, children }: { tone?: Tone; children: ReactNode }) 
   )
 }
 export const Problem = ({ children }: { children?: ReactNode }) => (children ? <p className={ui.error} role="alert">{children}</p> : null)
-export const Quiet = ({ children }: { children: ReactNode }) => <p className={styles.quiet}>{children}</p>
+/** `after`: under a table or a row of controls, with room to breathe. */
+export const Quiet = ({ children, after }: { children: ReactNode; after?: boolean }) => <p className={after ? `${styles.quiet} ${styles.after}` : styles.quiet}>{children}</p>
 
 // ---- Forms ---------------------------------------------------------------------------------------
 

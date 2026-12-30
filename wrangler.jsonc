@@ -58,7 +58,9 @@
   "previews": {
     "vars": {
       "EMAIL_FROM": "Proto Preview <hello@proto.boston>",
-      "EMAIL_REPLY_TO": ""
+      "EMAIL_REPLY_TO": "",
+      // On here too, to try a branch. Its database has to have the migrations first.
+      "SCOUTING_ENABLED": "on"
     },
     "d1_databases": [
       {
@@ -87,9 +89,9 @@
     // Discord isn't connected yet. See README, Setting up the Discord bot.
     "DISCORD_GUILD_ID": "1573118875837403267",
     "DISCORD_APP_ID": "1581578638766252156",
-    // Talent Scouting: "on" opens /admin/scouting to people whose role covers it. Anything else and
-    // its routes, jobs and nav item don't exist. Read docs/scouting.md before turning it on.
-    "SCOUTING_ENABLED": "off"
+    // Talent Scouting (docs/scouting.md): on. The emergency switch: "off" and a deploy takes away its
+    // routes, jobs and nav item, and keeps its data.
+    "SCOUTING_ENABLED": "on"
   }
 
   // Secrets: `wrangler secret put <NAME>` in production, .dev.vars locally (see .dev.vars.example).

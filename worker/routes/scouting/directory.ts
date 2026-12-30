@@ -25,7 +25,7 @@ import { listTracks, loadPerson, type ListQuery } from '../../lib/scouting/direc
 import { findPeople, fromSignup, knownBy } from '../../lib/scouting/find.ts'
 import { contactFor, copyOf, deleteTrack, erasePerson, mentionsOf, mergeConflicts, mergeStatements } from '../../lib/scouting/people.ts'
 import { assertAssignable } from '../../lib/scouting/team.ts'
-import { afterMove, ownerChange } from '../../lib/scouting/transfers.ts'
+import { afterMove, expireTransfers, ownerChange } from '../../lib/scouting/transfers.ts'
 import type { AppEnv } from '../../types.ts'
 import { proposeTransfer } from './requests.ts'
 
@@ -246,8 +246,9 @@ app.patch('/tracks/:id', async (c) => {
     set('state', input.state)
     set('close_reason', input.state === 'closed' ? input.closeReason! : '')
     changes.push({ ...base, action: 'state', from: track.state, to: input.state, reason: input.state === 'closed' ? input.closeReason : '' })
-    // Closing files it in the archive, and opening it again brings it back.
-    sets.push(input.state === 'closed' ? "archived_at = COALESCE(archived_at, datetime('now'))" : 'archived_at = NULL')
+    // Closing files it in the archive, and opening it again brings it back. Pausing one that was archived by hand doesn't.
+    if (input.state === 'closed') sets.push("archived_at = COALESCE(archived_at, datetime('now'))")
+    else if (track.state === 'closed') sets.push('archived_at = NULL')
   }
   if (input.visibility !== undefined && input.visibility !== track.visibility) {
     requireCan(access, 'restrict', 'Only the Head of Scouting decides who knows about a prospect.')
@@ -270,6 +271,7 @@ app.patch('/tracks/:id', async (c) => {
   const commit = await ctx.commit()
   commit.first(`UPDATE scout_tracks SET ${sets.join(', ')}, version = version + 1, updated_at = datetime('now') WHERE id = ? AND version = ?`, [...params, track.id, input.version], changes[0])
   for (const change of changes.slice(1)) commit.also(change)
+  if (input.state === 'closed' || input.archived) expireTransfers(commit, 'track', track.id)
   await commit.run()
   return c.json({ item: await loadPerson(ctx, track.contact_id) })
 })

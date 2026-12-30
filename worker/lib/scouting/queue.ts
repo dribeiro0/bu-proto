@@ -84,12 +84,13 @@ export async function loadQueue({ db, access, team, me }: Scouting, own: boolean
     ],
     [
       'content',
-      `SELECT i.id, r.title, CASE WHEN i.takedown_needed = 1 THEN 'Take this down' WHEN i.status = 'changes_requested' THEN 'Changes requested' WHEN i.status IN ('ready', 'scheduled') THEN 'Ready to publish' ELSE 'Needs a review' END AS detail,
+      `SELECT i.id, r.title, CASE WHEN i.takedown_needed = 1 THEN 'Take this down' WHEN i.status = 'changes_requested' THEN 'Changes requested' WHEN i.kind = 'win_nomination' AND i.win_id IS NULL AND i.status = 'ready' THEN 'Approved: add it to Wins' WHEN i.status IN ('ready', 'scheduled') THEN 'Ready to publish' ELSE 'Needs a review' END AS detail,
          NULL AS due_on, i.owner_email, 'content?item=' || i.id AS path, 1 AS open
        FROM content_items i JOIN content_revisions r ON r.item_id = i.id AND r.revision = i.revision
        WHERE (i.status = 'changes_requested' AND i.owner_email = ${lit(me)})
           OR (${access.reviewer ? 1 : 0} AND i.status IN ('submitted', 'in_review') AND r.created_by <> ${lit(me)})
-          OR (${access.publisher ? 1 : 0} AND (i.status = 'ready' OR i.takedown_needed = 1))`,
+          OR (${access.publisher ? 1 : 0} AND ((i.status = 'ready' AND (i.kind <> 'win_nomination' OR EXISTS (SELECT 1 FROM wins w WHERE w.id = i.win_id AND w.published = 1 AND w.placeholder = 0))) OR i.takedown_needed = 1))
+          OR (${access.reviewer ? 1 : 0} AND i.kind = 'win_nomination' AND i.status = 'ready' AND i.win_id IS NULL)`,
     ],
     // Events in the next two weeks that people you look after were asked to.
     [

@@ -46,14 +46,14 @@ function Body() {
       <Panel title="Team notes" actions={<button type="button" className={`${ui.button} ${ui.small}`} onClick={() => setNoting(true)}>Add note</button>}>
         {scouts.data?.notes.length === 0 && <Quiet>Coordination every scout should see goes here.</Quiet>}
         {scouts.data?.notes.map((note) => (
-          <article key={note.id} className={styles.note}><p className={styles.body}>{note.body}</p><span className={styles.sub}>{note.by.name}, {formatRelative(note.at)}</span>{note.canEdit && <Act done="Removed" work={(key) => send('DELETE', `/posts/${note.id}`, undefined, key).then(reload)}>Remove</Act>}</article>
+          <article key={note.id} className={`${styles.note} ${styles.said}`}><div className={styles.grow}><p className={styles.body}>{note.body}</p><span className={styles.sub}>{note.by.name}, {formatRelative(note.at)}</span></div>{note.canEdit && <Act done="Removed" work={(key) => send('DELETE', `/posts/${note.id}`, undefined, key).then(reload)}>Remove</Act>}</article>
         ))}
       </Panel>
       <section aria-label="Scouting team">
         <div className={styles.head}><h2>Scouting team</h2><span className={ui.dim}>{scouts.data && `${scouts.data.items.length} ${scouts.data.items.length === 1 ? 'person' : 'people'}`}</span></div>
         <div className={ui.panelFlush}>
           {scouts.data?.items.length === 0 ? <div className={ui.empty}><h2>No scouts yet</h2><p>A president makes someone a scout on the Roles page.</p></div> : (
-            <table className={ui.table}>
+            <table className={`${ui.table} ${styles.cards}`}>
               <thead><tr>{['Name', 'Builders', 'Prospects', 'Campus', 'Open requests', 'This month'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
               <tbody>{scouts.data?.items.map((card) => <Row key={card.scout.email} card={card} />)}</tbody>
             </table>

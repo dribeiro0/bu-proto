@@ -12,8 +12,10 @@ test('switched off, Scouting isn’t there: no routes, no jobs, for anyone', asy
   await app.cron('2027-01-04T15:17:00Z')
 })
 
-test('the live configuration ships switched off', () => {
-  assert.match(readFileSync('wrangler.jsonc', 'utf8'), /"SCOUTING_ENABLED": "off"/)
+test('it deploys switched on, in production and in previews', () => {
+  const config = readFileSync('wrangler.jsonc', 'utf8')
+  assert.equal(config.match(/"SCOUTING_ENABLED": "on"/g)?.length, 2)
+  assert.doesNotMatch(config, /"SCOUTING_ENABLED": "off"/)
 })
 
 test('only a role opens it; a teammate without one gets nothing, and the board gets totals', async () => {
